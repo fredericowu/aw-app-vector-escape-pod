@@ -1,0 +1,39 @@
+{
+  "layout": "stack",
+  "regions": [
+    {
+      "id": "status",
+      "widgets": [
+        {
+          "type": "markdown",
+          "value": "## Vector Escape Pod\nThe pod is the open-source **wire-pod** server. Open the **Vector Escape Pod** window to pair and activate a robot from your browser over Bluetooth. The app's status above shows whether the container is running; wire-pod's own page shows each robot's connection."
+        },
+        {
+          "type": "button",
+          "label": "Start the pod container",
+          "action": {
+            "call": "POST /api/components/docker:aw-vector-escape-pod/start"
+          }
+        }
+      ]
+    },
+    {
+      "id": "name",
+      "widgets": [
+        {
+          "type": "markdown",
+          "value": "## Step 1: let the robot find the pod\nA Vector looks its server up as **`escapepod.local`**. If it cannot resolve that name it never contacts the pod and activation fails with *authorization failed*.\n\nOn a **Linux host with host networking** the pod announces the name itself (set *Disable the pod's own mDNS* to `false`). Everywhere else, **macOS included**, run the announcer once **on the machine that hosts the pod** (not inside the workspace):\n\n```\ncurl -fsSL https://raw.githubusercontent.com/fredericowu/aw-app-vector-escape-pod/master/announcer/escapepod_announce.py -o escapepod_announce.py\npython3 escapepod_announce.py install\npython3 escapepod_announce.py status\n```\n\n`status` must print `name_ok: true` and `ports_ok: true`. It auto-detects the host's LAN IP; pass `--ip <ip>` to pin it."
+        }
+      ]
+    },
+    {
+      "id": "activate",
+      "widgets": [
+        {
+          "type": "markdown",
+          "value": "## Step 2: pair and activate the robot\n1. Put the robot on its charger, **double-press its back button** until it shows a face with a key icon.\n2. In the **Vector Escape Pod** window open *Bot Setup*, press **Connect over Bluetooth** and pick your robot (the browser must support Web Bluetooth: Chrome or Edge).\n3. Read the **PIN** off the robot's screen into the page, enter your Wi-Fi, and press **Activate**.\n4. Say *Hey Vector, what time is it?* The robot should answer; wire-pod's page lists the robot as connected.\n\nIf activation says *authorization failed*, go back to step 1: the name does not resolve for the robot. More in the app's README."
+        }
+      ]
+    }
+  ]
+}

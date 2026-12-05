@@ -1,0 +1,62 @@
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+M = json.loads((ROOT / "aw-app.json").read_text())
+
+
+def test_image_is_our_overlay_and_overlay_base_is_pinned_by_digest():
+    assert M["runtime"]["image"] == "ghcr.io/fredericowu/aw-app-vector-escape-pod:latest"
+    dockerfile = (ROOT / "container" / "Dockerfile").read_text()
+    assert re.search(r"^FROM ghcr\.io/kercre123/wire-pod@sha256:[0-9a-f]{64}$", dockerfile, re.M)
+
+
+def test_ports_published_for_the_robot_and_ui_port_is_the_proxy_port():
+    pub = {(p["container"], p["host"], p.get("protocol", "tcp")) for p in M["runtime"]["publish"]}
+    assert pub == {(80, 80, "tcp"), (443, 443, "tcp"), (8084, 8084, "tcp")}
+    assert M["runtime"]["port"] == 8080
+
+
+def test_state_survives_recreation():
+    targets = {v["target"]: v for v in M["runtime"]["volumes"]}
+    assert set(targets) == {"/data", "/images"}
+    assert all(v["source"].startswith("$AW_APP_DATA") and v["mode"] == "rw" for v in targets.values())
+    assert "fs:workspace-data" in M["permissions"]
+    assert M["runtime"]["env"]["WIREPOD_DATA_DIR"] == "/data"
+
+
+def test_host_announces_by_default_and_pairing_is_browser_side():
+    env = M["runtime"]["env"]
+    assert env["WIREPOD_USE_INBUILT_BLE"] == "false"
+    assert "${config.disable_mdns|true}" == env["DISABLE_MDNS"]
+    # the upstream entrypoint only honours the WIREPOD_-prefixed names (it writes them into source.sh)
+    assert env["WIREPOD_STT_SERVICE"] == "vosk" and "WIREPOD_STT_LANGUAGE" in env
+    assert "STT_LANGUAGE" not in env and "STT_SERVICE" not in env
+    assert M["config_schema"]["properties"]["disable_mdns"]["default"] == "true"
+
+
+def test_nothing_installation_specific_is_committed():
+    text = "".join(p.read_text() for p in ROOT.rglob("*")
+                   if p.is_file() and p.suffix in {".json", ".py", ".md"}
+                   and ".git" not in p.parts and "tests" not in p.parts)
+    # RFC1918 literals other than documentation placeholders would be somebody's LAN
+    for m in re.findall(r"\b(?:192\.168|10\.\d+)\.\d+\.\d+\b", text):
+        assert m == "192.168.1.50", m
+    assert not re.search(r"00405e3c|\bssid\b\s*[:=]", text, re.I)
+
+
+def test_window_and_skill_files_exist():
+    for w in M["contributes"]["windows"]:
+        spec = w["body"].get("spec")
+        if spec:
+            assert (ROOT / spec).is_file()
+    for s in M["contributes"]["skills"]:
+        assert (ROOT / s["path"]).is_file()
+
+
+def test_release_build_is_multi_arch_and_the_image_owner_matches():
+    build = (ROOT / ".github" / "workflows" / "build.yml").read_text()
+    assert 'echo "platforms=linux/amd64,linux/arm64"' in build
+    assert "cancel-in-progress: false" in build
+    assert "aw-app-vector-escape-pod" in build and "github.repository_owner" in build
