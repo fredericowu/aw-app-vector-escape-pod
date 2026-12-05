@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import platform
+import plistlib
 import shutil
 import signal
 import socket
@@ -218,20 +219,22 @@ def service_argv(args, script):
 
 
 def plist_text(argv, log):
-    items = "\n".join("    <string>%s</string>" % a for a in argv)
-    return (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-        '<plist version="1.0"><dict>\n'
-        "  <key>Label</key><string>%s</string>\n"
-        "  <key>ProgramArguments</key><array>\n%s\n  </array>\n"
-        "  <key>RunAtLoad</key><true/>\n"
-        "  <key>KeepAlive</key><true/>\n"
-        "  <key>StandardOutPath</key><string>%s</string>\n"
-        "  <key>StandardErrorPath</key><string>%s</string>\n"
-        "</dict></plist>\n" % (LABEL, items, log, log)
-    )
+    return plistlib.dumps(
+        {
+            "Label": LABEL,
+            "ProgramArguments": list(argv),
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "StandardOutPath": log,
+            "StandardErrorPath": log,
+        }
+    ).decode("utf-8")
+
+
+def systemd_quote(arg):
+    """Quote one ExecStart word: `%` and `$` are expanded by systemd, so double them."""
+    arg = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+    return '"%s"' % arg
 
 
 def unit_text(argv):
@@ -239,7 +242,7 @@ def unit_text(argv):
         "[Unit]\nDescription=Announce escapepod.local for the Vector Escape Pod\n"
         "After=network-online.target\nWants=network-online.target\n\n"
         "[Service]\nExecStart=%s\nRestart=always\nRestartSec=5\n\n"
-        "[Install]\nWantedBy=default.target\n" % " ".join(argv)
+        "[Install]\nWantedBy=default.target\n" % " ".join(systemd_quote(a) for a in argv)
     )
 
 

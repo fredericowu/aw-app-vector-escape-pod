@@ -222,10 +222,26 @@ def test_lookup_uses_resolver_then_avahi(monkeypatch):
 def test_plist_and_unit_contents():
     argv = ["/usr/bin/python3", "/x/escapepod_announce.py", "run", "--name", "escapepod"]
     plist = ea.plist_text(argv, "/tmp/l.log")
-    assert ea.LABEL in plist and "<key>KeepAlive</key><true/>" in plist
+    assert ea.LABEL in plist and "<key>KeepAlive</key>\n\t<true/>" in plist
     assert "<string>/x/escapepod_announce.py</string>" in plist
     unit = ea.unit_text(argv)
-    assert "ExecStart=/usr/bin/python3 /x/escapepod_announce.py run" in unit and "Restart=always" in unit
+    assert 'ExecStart="/usr/bin/python3" "/x/escapepod_announce.py" "run"' in unit and "Restart=always" in unit
+
+
+def test_plist_survives_xml_special_characters():
+    import plistlib
+    argv = ["/usr/bin/python3", "/Users/A&B/<x>/escapepod_announce.py", "run"]
+    data = plistlib.loads(ea.plist_text(argv, "/Users/A&B/announcer.log").encode())
+    assert data["ProgramArguments"] == argv
+    assert data["StandardOutPath"] == "/Users/A&B/announcer.log"
+
+
+def test_unit_keeps_argument_boundaries_for_paths_with_spaces():
+    import shlex
+    argv = ["/usr/bin/python3", "/home/Vector User/50%/$x/escapepod_announce.py", "run"]
+    line = [l for l in ea.unit_text(argv).splitlines() if l.startswith("ExecStart=")][0]
+    words = shlex.split(line[len("ExecStart="):])
+    assert words == ["/usr/bin/python3", "/home/Vector User/50%%/$$x/escapepod_announce.py", "run"]
 
 
 @pytest.mark.parametrize("system", ["Darwin", "Linux"])
@@ -251,7 +267,7 @@ def test_install_and_uninstall_write_and_remove_files(monkeypatch, tmp_path, cap
     assert ea.main(["install", "--ip", "192.168.1.50"]) == 0
     unit = tmp_path / ".config/systemd/user" / ea.UNIT
     assert unit.is_file() and (tmp_path / "inst/escapepod_announce.py").is_file()
-    assert "--ip 192.168.1.50" in unit.read_text()
+    assert '"--ip" "192.168.1.50"' in unit.read_text()
     assert ea.main(["uninstall"]) == 0
     assert not unit.exists() and not (tmp_path / "inst").exists()
     assert ["systemctl", "--user", "enable", "--now", ea.UNIT] in calls

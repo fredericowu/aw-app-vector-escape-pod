@@ -40,8 +40,23 @@ mirror_back() {
 # Before the upstream entrypoint relinks (a restart keeps the container layer,
 # so a regular file there may be newer than the volume copy).
 mirror_back
-# Ends with the main process (exec keeps this PID), so nothing is orphaned.
-parent=$$
-( while kill -0 "${parent}" 2>/dev/null; do sleep "${INTERVAL}"; mirror_back || true; done ) >/dev/null 2>&1 &
 
-exec "$@"
+# Run the pod as a supervised child instead of exec so a final mirror happens
+# when it exits or is stopped (a write made just before `podman stop` or a crash
+# would otherwise fall between two polls). SIGTERM/SIGINT are forwarded.
+"$@" &
+child=$!
+( while kill -0 "${child}" 2>/dev/null; do sleep "${INTERVAL}"; mirror_back || true; done ) >/dev/null 2>&1 &
+watcher=$!
+forward() { kill -"$1" "${child}" 2>/dev/null || true; }
+trap 'forward TERM' TERM
+trap 'forward INT' INT
+status=0
+while :; do
+    wait "${child}" && status=0 || status=$?
+    # A forwarded signal interrupts `wait` (status > 128) while the child is still alive.
+    kill -0 "${child}" 2>/dev/null || break
+done
+kill "${watcher}" 2>/dev/null || true
+mirror_back || true
+exit "${status}"

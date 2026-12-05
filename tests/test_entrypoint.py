@@ -74,3 +74,29 @@ def test_symlinked_config_is_not_copied_over_itself(tmp_path):
     (app / "chipper" / "apiConfig.json").symlink_to(target)
     assert run(app, data, ["true"]).returncode == 0
     assert target.read_text() == '{"keep":1}'
+
+
+def test_final_mirror_catches_a_write_made_just_before_the_pod_exits(tmp_path):
+    """The pod writes a regular file and exits before any poll: it must still reach /data."""
+    app, data = layout(tmp_path)
+    live = app / "chipper" / "apiConfig.json"
+    out = run(app, data, ["bash", "-c", "printf '{\"setup\":true}' > %s" % live], interval="60")
+    assert out.returncode == 0
+    assert "setup" in (data / "chipper" / "apiConfig.json").read_text()
+
+
+def test_exit_status_of_the_pod_is_propagated(tmp_path):
+    app, data = layout(tmp_path)
+    assert run(app, data, ["bash", "-c", "exit 7"]).returncode == 7
+
+
+def test_sigterm_is_forwarded_and_triggers_a_final_mirror(tmp_path):
+    app, data = layout(tmp_path)
+    live = app / "chipper" / "apiConfig.json"
+    env = dict(os.environ, AW_APP_ROOT=str(app), WIREPOD_DATA_DIR=str(data), AW_MIRROR_INTERVAL="60")
+    cmd = "printf '{\"late\":1}' > %s; exec sleep 30" % live
+    proc = subprocess.Popen(["bash", str(SCRIPT), "bash", "-c", cmd], env=env)
+    time.sleep(1.0)
+    proc.terminate()
+    proc.wait(timeout=10)
+    assert "late" in (data / "chipper" / "apiConfig.json").read_text()
