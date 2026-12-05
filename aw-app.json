@@ -1,0 +1,133 @@
+{
+  "manifest_version": 1,
+  "id": "vector-escape-pod",
+  "name": "Vector Escape Pod",
+  "version": "0.1.0",
+  "description": "Keep your Anki/DDL Vector robot alive and talking, with no cloud and no Raspberry Pi. Runs the open-source Escape Pod (wire-pod) in your workspace, lets you pair and activate a Vector straight from the browser over Bluetooth, and ships a small helper that announces escapepod.local on your network so the robot can find it.",
+  "icon": "bot",
+  "tier": "container",
+  "category": "Home",
+  "publisher": "TekFlox",
+  "requires_ui_refresh": true,
+  "resource_estimate": {
+    "cpu": "medium",
+    "memory": "~512 MB",
+    "disk": "~1 GB"
+  },
+  "runtime": {
+    "image": "ghcr.io/fredericowu/aw-app-vector-escape-pod:latest",
+    "port": 8080,
+    "resources": {
+      "cpus": 2,
+      "mem_mb": 1536
+    },
+    "publish": [
+      {
+        "container": 80,
+        "host": 80,
+        "protocol": "tcp"
+      },
+      {
+        "container": 443,
+        "host": 443,
+        "protocol": "tcp"
+      },
+      {
+        "container": 8084,
+        "host": 8084,
+        "protocol": "tcp"
+      }
+    ],
+    "env": {
+      "WIREPOD_DATA_DIR": "/data",
+      "WIREPOD_STT_SERVICE": "vosk",
+      "WIREPOD_STT_LANGUAGE": "${config.stt_language|en-US}",
+      "WIREPOD_USE_INBUILT_BLE": "false",
+      "DISABLE_MDNS": "${config.disable_mdns|true}",
+      "TZ": "${config.timezone|UTC}"
+    },
+    "volumes": [
+      {
+        "source": "$AW_APP_DATA/data",
+        "target": "/data",
+        "mode": "rw",
+        "reason": "wire-pod's whole state: robot certificates and tokens, the speech model it downloads on first start, settings and intents. Without it every container recreation (app update, workspace redeploy) forgets the paired robots and re-downloads the model."
+      },
+      {
+        "source": "$AW_APP_DATA/images",
+        "target": "/images",
+        "mode": "rw",
+        "reason": "Pictures the robot takes or shows, kept across container recreation."
+      }
+    ]
+  },
+  "permissions": [
+    "containers:manage",
+    "fs:workspace-data"
+  ],
+  "contributes": {
+    "windows": [
+      {
+        "id": "vector-escape-pod.main",
+        "title": "Vector Escape Pod",
+        "icon": "bot",
+        "body": {
+          "type": "managed_app",
+          "kind": "web",
+          "path": "/"
+        }
+      },
+      {
+        "id": "vector-escape-pod.setup",
+        "title": "Escape Pod Setup",
+        "body": {
+          "type": "declarative",
+          "spec": "windows/setup.json"
+        }
+      }
+    ],
+    "settings_panels": [
+      {
+        "id": "vector-escape-pod.settings-panel",
+        "window": "vector-escape-pod.setup"
+      }
+    ],
+    "skills": [
+      {
+        "id": "aw-vector-escape-pod",
+        "path": "skills/aw-vector-escape-pod/SKILL.md",
+        "description": "Activate and troubleshoot a Vector robot with the Escape Pod app: the escapepod.local name, the host-side announcer, ports and the pairing flow."
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "stt_language": {
+        "type": "string",
+        "default": "en-US",
+        "title": "Speech language",
+        "description": "Language the pod listens for (wire-pod STT_LANGUAGE, e.g. en-US, pt-BR, de-DE). Changing it recreates the container."
+      },
+      "disable_mdns": {
+        "type": "string",
+        "enum": [
+          "true",
+          "false"
+        ],
+        "default": "true",
+        "title": "Disable the pod's own mDNS announcement",
+        "description": "Leave on 'true' unless the container shares the host's network. Behind a VM or bridge (macOS, rootless podman) the pod's mDNS never reaches your LAN, so the name is announced from the host by announcer/escapepod_announce.py instead. Changing it recreates the container."
+      },
+      "timezone": {
+        "type": "string",
+        "default": "UTC",
+        "title": "Timezone",
+        "description": "IANA timezone for the pod (weather and time answers). Changing it recreates the container."
+      }
+    },
+    "required": []
+  },
+  "dependencies": {},
+  "migrations": {}
+}

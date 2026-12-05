@@ -1,0 +1,129 @@
+name: Build Vector Escape Pod image
+
+# Builds the thin wire-pod overlay image (container/) for linux/amd64 and
+# linux/arm64 and pushes it to ghcr.io/<owner>/aw-app-vector-escape-pod. Push
+# builds run only for release bump commits so `latest` and `vX.Y.Z` follow the
+# tagged manifest release. The Dockerfile only COPYs a script onto the pinned
+# upstream image, so the arm64 leg needs no emulated RUN steps.
+#
+# First push only: GHCR creates the package private; if an anonymous pull of
+# the image fails, make the package public in its settings (no REST endpoint).
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      include_arm64:
+        description: 'Also build linux/arm64 (QEMU emulation; slower). Set false for amd64 only.'
+        type: boolean
+        default: true
+
+# One group per commit and never cancel: a later push to master (whose own
+# job is skipped unless it is a release bump) must not cancel a long
+# in-flight multi-arch build of the bump commit.
+concurrency:
+  group: build-aw-app-vector-escape-pod-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[skip release]')) }}
+    name: aw-app-vector-escape-pod
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      platforms: ${{ steps.plat.outputs.platforms }}
+      version: ${{ steps.version.outputs.version }}
+      owner: ${{ steps.owner.outputs.lc }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ghcr.io rejects mixed-case namespaces — lowercase the owner login.
+      - name: Lowercase repo owner
+        id: owner
+        run: echo "lc=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve platforms
+        id: plat
+        run: |
+          # Multi-arch by default — this also covers push-triggered builds
+          # (the release-bump commit), which have no workflow_dispatch
+          # `inputs`. amd64-only is an explicit opt-OUT via manual dispatch.
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.include_arm64 == false }}" = "true" ]; then
+            echo "platforms=linux/amd64" >> "$GITHUB_OUTPUT"
+          else
+            echo "platforms=linux/amd64,linux/arm64" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Read app version
+        id: version
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          print(f"version={json.load(open('aw-app.json'))['version']}")
+          PY
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: container
+          file: container/Dockerfile
+          platforms: ${{ steps.plat.outputs.platforms }}
+          push: true
+          tags: ghcr.io/${{ steps.owner.outputs.lc }}/aw-app-vector-escape-pod:${{ github.sha }}
+          cache-from: type=registry,ref=ghcr.io/${{ steps.owner.outputs.lc }}/aw-app-vector-escape-pod:buildcache
+          cache-to: type=registry,ref=ghcr.io/${{ steps.owner.outputs.lc }}/aw-app-vector-escape-pod:buildcache,mode=max
+
+  # Promotion is its own serialized job: the immutable sha tag was pushed by
+  # `build`; `latest` / `vX.Y.Z` move to it only if this commit is STILL the
+  # master head when the job runs. A slow older build that finishes late
+  # therefore never overwrites a newer release. The workspace pulls `latest`
+  # on app start, so only a multi-arch build of the current head may move it.
+  promote:
+    needs: build
+    if: ${{ needs.build.outputs.platforms == 'linux/amd64,linux/arm64' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: promote-aw-app-vector-escape-pod
+      cancel-in-progress: false
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote release tags
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          IMG: ghcr.io/${{ needs.build.outputs.owner }}/aw-app-vector-escape-pod
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq .object.sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::release tags NOT moved (master head=$head, sha=$GITHUB_SHA)"
+            exit 0
+          fi
+          docker buildx imagetools create \
+            -t "$IMG:latest" -t "$IMG:v${VERSION}" "$IMG:${GITHUB_SHA}"
