@@ -41,10 +41,10 @@
     "env": {
       "WIREPOD_DATA_DIR": "/data",
       "WIREPOD_STT_SERVICE": "vosk",
-      "WIREPOD_STT_LANGUAGE": "${config.stt_language|en-US}",
+      "WIREPOD_STT_LANGUAGE": "${config.stt_language}",
       "WIREPOD_USE_INBUILT_BLE": "false",
-      "DISABLE_MDNS": "${config.disable_mdns|true}",
-      "TZ": "${config.timezone|UTC}"
+      "DISABLE_MDNS": "${config.disable_mdns}",
+      "TZ": "${config.timezone}"
     },
     "volumes": [
       {
