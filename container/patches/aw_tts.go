@@ -240,6 +240,7 @@ type awTTSStatus struct {
 	OpenAI      int    `json:"openai_ok"`
 	Fallbacks   int    `json:"fallbacks"`
 	Vector      int    `json:"vector"`
+	Unconfirmed int    `json:"openai_unconfirmed"`
 }
 
 var (
@@ -275,8 +276,10 @@ func awTTSRecord(engine, reason string, err error) {
 	case err != nil:
 		awTTSState.LastError, awTTSState.LastErrorAt = err.Error(), now
 		awTTSState.Fallbacks++
-	case engine == awTTSOpenAI:
+	case engine == awTTSOpenAI && reason == "ok":
 		awTTSState.OpenAI++
+	case engine == awTTSOpenAI:
+		awTTSState.Unconfirmed++
 	default:
 		awTTSState.Vector++
 	}
@@ -356,8 +359,8 @@ func awSelectTTS(input string, legacy bool) string {
 		return awTTSVector
 	}
 	engine, reason := awChooseTTS(awTTSMode(), input, os.Getenv("OPENAI_KEY"))
-	logger.Println(fmt.Sprintf("[tts] engine=%s voice=%s reason=%q", engine, awTTSVoice(), reason))
 	if engine == awTTSVector {
+		logger.Println(fmt.Sprintf("[tts] lang=%s engine=robot fallback=false reason=%q", awLang(input), reason))
 		awTTSRecord(engine, reason, nil)
 	}
 	return engine
@@ -368,6 +371,10 @@ type awPlaybackError struct{ msg string }
 
 func (e *awPlaybackError) Error() string { return e.msg }
 
+// awErrUnconfirmed means every audio chunk was sent but the robot never confirmed playback. The robot voice
+// must stay silent (it would speak the reply twice), yet it is not counted as a confirmed success.
+var awErrUnconfirmed = errors.New("robot did not confirm playback")
+
 // awTTSFallback decides what DoSayText does after an OpenAI attempt: fallback=true means speak the reply with
 // the robot voice, otherwise return ret. A playback failure on a non-English reply is never sent to the robot
 // voice (it reads Portuguese with its English voice, unintelligibly): the chunk is dropped and logged. English,
@@ -376,23 +383,31 @@ func awTTSFallback(input string, err error) (fallback bool, ret error) {
 	if !awTTSActive() {
 		return false, err
 	}
+	if errors.Is(err, awErrUnconfirmed) {
+		logger.Println(fmt.Sprintf("[tts] lang=%s engine=openai suppressed_robot=true unconfirmed=true voice=%s", awLang(input), awTTSVoice()))
+		awTTSRecord(awTTSOpenAI, "sent, playback unconfirmed", nil)
+		return false, nil
+	}
 	var pb *awPlaybackError
 	if errors.As(err, &pb) && !awIsEnglish(input) {
 		logger.Println(fmt.Sprintf("[tts] dropping chunk (lang=%s): %s", awLang(input), awRedact(err.Error())))
 		awTTSRecord(awTTSOpenAI, "chunk dropped after playback failure", err)
 		return false, nil
 	}
-	awTTSDone(awTTSOpenAI, err)
+	awTTSDone(awTTSOpenAI, input, err)
+	if err == nil {
+		logger.Println(fmt.Sprintf("[tts] lang=%s engine=openai suppressed_robot=true voice=%s", awLang(input), awTTSVoice()))
+	}
 	return err != nil, err
 }
 
 // awTTSDone logs and records the outcome of an OpenAI attempt; a non-nil err means the caller falls back.
-func awTTSDone(engine string, err error) {
+func awTTSDone(engine, input string, err error) {
 	if !awTTSActive() {
 		return
 	}
 	if err != nil {
-		logger.Println("[tts] engine=robot fallback=true reason=" + fmt.Sprintf("%q", awRedact(err.Error())))
+		logger.Println(fmt.Sprintf("[tts] lang=%s engine=robot fallback=true reason=%q", awLang(input), awRedact(err.Error())))
 		awTTSRecord(awTTSVector, "fallback after openai failure", err)
 		return
 	}
@@ -408,7 +423,7 @@ type awAudioStream interface {
 
 // awPlayPCM streams 16 kHz chunks to the robot and waits for its verdict. Unlike the stock player it
 // returns send errors and the robot's explicit playback failure. A stream that ends or goes quiet after all
-// audio was sent counts as played: falling back to the robot voice then would speak the reply twice. pace is the delay between chunks.
+// audio was sent returns awErrUnconfirmed: falling back to the robot voice then would speak the reply twice. pace is the delay between chunks.
 func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) error {
 	send := func(r *vectorpb.ExternalAudioStreamRequest) error { return st.Send(r) }
 	if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamPrepare{
@@ -443,8 +458,7 @@ func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) erro
 				if err == io.EOF {
 					// All audio was sent and the robot closed the stream without a verdict: it played.
 					// An error here would trigger the robot-voice fallback and speak the reply twice.
-					logger.Println("[tts] robot closed the stream without confirming playback; treating as played")
-					done <- nil
+					done <- awErrUnconfirmed
 					return
 				}
 				done <- fmt.Errorf("robot playback: %w", err)
@@ -457,8 +471,7 @@ func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) erro
 		return err
 	case <-time.After(wait):
 		// Same reason as EOF above: every chunk went out, so a missing verdict must not cause a second voice.
-		logger.Println(fmt.Sprintf("[tts] no playback confirmation within %s; treating as played", wait))
-		return nil
+		return awErrUnconfirmed
 	}
 }
 
