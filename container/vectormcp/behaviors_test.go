@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
+)
+
+func (f *fakeRobot) ListAnimations(context.Context, *vectorpb.ListAnimationsRequest) (*vectorpb.ListAnimationsResponse, error) {
+	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}}}, nil
+}
+func (f *fakeRobot) PlayAnimation(_ context.Context, r *vectorpb.PlayAnimationRequest) (*vectorpb.PlayAnimationResponse, error) {
+	f.rec("anim:" + r.Animation.Name)
+	return &vectorpb.PlayAnimationResponse{}, nil
+}
+func (f *fakeRobot) PopAWheelie(context.Context, *vectorpb.PopAWheelieRequest) (*vectorpb.PopAWheelieResponse, error) {
+	f.rec("wheelie")
+	return &vectorpb.PopAWheelieResponse{Result: &vectorpb.ActionResult{}}, nil
+}
+func (f *fakeRobot) RollBlock(context.Context, *vectorpb.RollBlockRequest) (*vectorpb.RollBlockResponse, error) {
+	f.rec("roll")
+	return &vectorpb.RollBlockResponse{Result: vectorpb.BehaviorResults_BEHAVIOR_WONT_ACTIVATE_STATE}, nil
+}
+
+func TestListBehaviors(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "list_behaviors", map[string]any{"category": "game"})
+	if r.IsError || !strings.Contains(r.Content[0].Text, "blackjack") || strings.Contains(r.Content[0].Text, "backflip") {
+		t.Fatalf("category filter: %+v", r)
+	}
+	r = e.call(t, "list_behaviors", map[string]any{"filter": "wheelie", "check": true})
+	if r.IsError || !strings.Contains(r.Content[0].Text, "on_charger") {
+		t.Fatalf("check must include readiness: %+v", r)
+	}
+}
+
+func TestDoBehaviorNeedsConfirmAndResolvesAlias(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "do_behavior", map[string]any{"name": "Fist Bump"})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "confirm=true") {
+		t.Fatalf("motion behavior without confirm must be refused: %+v", r)
+	}
+	if contains(e.wp.paths(), "/api-sdk/cloud_intent") {
+		t.Fatal("nothing may be sent without confirm")
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "fist bump", "confirm": true})
+	if r.IsError || !contains(e.wp.paths(), "/api-sdk/cloud_intent") {
+		t.Fatalf("confirmed intent must go to wire-pod: %+v %v", r, e.wp.paths())
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "blackjack"})
+	if r.IsError {
+		t.Fatalf("safe game needs no confirm: %+v", r)
+	}
+	if r = e.call(t, "do_behavior", map[string]any{"name": "cartwheel"}); !r.IsError || !strings.Contains(r.Content[0].Text, "list_behaviors") {
+		t.Fatalf("unknown name: %+v", r)
+	}
+}
+
+func TestDoBehaviorAnimationAndActions(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	if r.IsError || !e.robot.has("anim:anim_trick_backflip_01") || !e.robot.has("stop") {
+		t.Fatalf("backflip must play the first matching animation and zero motors: %+v %v", r, e.robot.calls)
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "wheelie", "confirm": true})
+	if r.IsError || !e.robot.has("wheelie") {
+		t.Fatalf("wheelie: %+v", r)
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "roll_cube", "confirm": true})
+	if r.IsError || !strings.Contains(r.Content[0].Text, "WONT_ACTIVATE") || !strings.Contains(r.Content[0].Text, `"ok":false`) && !strings.Contains(r.Content[0].Text, `"ok": false`) {
+		t.Fatalf("a failed action must not report ok: %+v", r)
+	}
+}
+
+func TestDoBehaviorMissingAnimationAndSafetyGate(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "do_behavior", map[string]any{"name": "sneeze"})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "no animation matching") {
+		t.Fatalf("missing animation must say so: %+v", r)
+	}
+	e.robot.status = uint32(vectorpb.RobotStatus_ROBOT_STATUS_CLIFF_DETECTED)
+	r = e.call(t, "do_behavior", map[string]any{"name": "wheelie", "confirm": true})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "cliff") || e.robot.has("wheelie") {
+		t.Fatalf("cliff must block a driving behavior before any RPC: %+v", r)
+	}
+	e.robot.status = uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_PICKED_UP)
+	r = e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "picked up") || e.robot.has("anim:anim_trick_backflip_01") {
+		t.Fatalf("picked-up must block a trick: %+v", r)
+	}
+	e.robot.status = uint32(vectorpb.RobotStatus_ROBOT_STATUS_CLIFF_DETECTED)
+	r = e.call(t, "do_behavior", map[string]any{"name": "fist_bump", "confirm": true})
+	if r.IsError {
+		t.Fatalf("cliff only blocks driving behaviors: %+v", r)
+	}
+}
+
+func TestResolveAnimPrefersFragmentOrder(t *testing.T) {
+	got, ok := resolveAnim([]string{"x_flip_1", "x_backflip_9"}, []string{"backflip", "flip"})
+	if !ok || got != "x_backflip_9" {
+		t.Fatalf("got %q %v", got, ok)
+	}
+	if _, ok := resolveAnim([]string{"a"}, []string{"zzz"}); ok {
+		t.Fatal("no match must be false")
+	}
+}
+
+func TestStopBehaviorReleasesControl(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "stop_behavior", nil)
+	if r.IsError || !e.robot.has("stop") || !e.robot.released {
+		t.Fatalf("%+v %v", r, e.robot.calls)
+	}
+}

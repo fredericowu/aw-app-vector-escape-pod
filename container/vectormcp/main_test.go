@@ -46,6 +46,7 @@ type fakeRobot struct {
 	updBody  string // optional HTTP 200 body to answer instead of {}
 	onUpdate func(map[string]any)
 	played   [][3]uint32 // audio streams: frame rate, volume, bytes
+	status   uint32      // robot_state status bits; 0 means on-charger
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -111,9 +112,15 @@ func (f *fakeRobot) StopAllMotors(context.Context, *vectorpb.StopAllMotorsReques
 func (f *fakeRobot) CaptureSingleImage(context.Context, *vectorpb.CaptureSingleImageRequest) (*vectorpb.CaptureSingleImageResponse, error) {
 	return &vectorpb.CaptureSingleImageResponse{Data: jpegBytes, ImageEncoding: vectorpb.ImageChunk_JPEG_COLOR}, nil
 }
+func (f *fakeRobot) statusBits() uint32 {
+	if f.status != 0 {
+		return f.status
+	}
+	return uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_ON_CHARGER)
+}
 func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalInterface_EventStreamServer) error {
 	return st.Send(&vectorpb.EventResponse{Event: &vectorpb.Event{EventType: &vectorpb.Event_RobotState{RobotState: &vectorpb.RobotState{
-		Status: uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_ON_CHARGER), HeadAngleRad: 0.5, TouchData: &vectorpb.TouchData{RawTouchValue: 7}}}}})
+		Status: f.statusBits(), HeadAngleRad: 0.5, TouchData: &vectorpb.TouchData{RawTouchValue: 7}}}}})
 }
 
 // ServeHTTP is the robot's HTTPS gateway (same port as gRPC), like the real robot's /v1/update_settings.

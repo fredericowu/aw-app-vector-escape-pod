@@ -83,7 +83,7 @@ func NewApp() *App {
 		tools:     map[string]Tool{},
 		recGen:    map[string]int{},
 	}
-	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools()} {
+	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools()} {
 		for _, t := range g {
 			a.tools[t.Name] = t
 		}

@@ -103,7 +103,7 @@ def test_mcp_server_is_contributed_and_every_tool_is_listed():
     assert mcp["type"] == "http" and mcp["url"] == "http://aw-app-vector-escape-pod:8765/mcp"
     assert "${" not in json.dumps(mcp)  # static, no credential
     provides = M["contributes"]["mcp"]["provides"]
-    src = "".join((ROOT / "container" / "vectormcp" / f).read_text() for f in ("tools_status.go", "tools_robot.go", "tools_admin.go"))
+    src = "".join((ROOT / "container" / "vectormcp" / f).read_text() for f in ("tools_status.go", "tools_robot.go", "tools_admin.go", "tools_behaviors.go"))
     declared = set(re.findall(r'\{"([a-z_]+)", "', src)) | set(re.findall(r'(?:setOne|getTool)\("([a-z_]+)"', src))
     declared -= {"default_location", "face_id", "id", "left_mmps", "locale", "name", "number", "serial", "time_zone"}
     assert set(provides) == declared and len(provides) == len(set(provides)) >= 55

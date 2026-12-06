@@ -80,6 +80,10 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 |  | `stop` | Zero motors and release control |
 |  | `trigger_intent` | Fire a wire-pod/Vector cloud intent by name |
 |  | `trigger_wake_word` | Fake the button press (dev/OSKR robots only) |
+|  | `list_behaviors` | What Vector can do on request (tricks, games, cube actions, charger, explore) with risk and prerequisites |
+|  | `do_behavior` | Run one named behavior (backflip, dance, fist_bump, blackjack, wheelie, roll_cube, pickup_cube...); motion/driving ones need confirm=true and are refused when picked up or at a cliff |
+|  | `stop_behavior` | Stop a running game/trick/explore: zero motors, take and release control |
+|  | `cube_control` | Connect, disconnect or flash the lights of Vector's cube |
 | Perception | `take_photo` | Live camera frame as an image (also saved under /images) |
 |  | `list_photos` | Photos stored on the robot |
 |  | `get_photo` | One stored photo as an image |
