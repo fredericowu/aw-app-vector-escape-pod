@@ -45,6 +45,7 @@ type fakeRobot struct {
 	failUpd  bool
 	updBody  string // optional HTTP 200 body to answer instead of {}
 	onUpdate func(map[string]any)
+	played   [][3]uint32 // audio streams: frame rate, volume, bytes
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
