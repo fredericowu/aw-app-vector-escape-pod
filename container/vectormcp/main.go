@@ -69,6 +69,8 @@ type App struct {
 	tools      map[string]Tool
 	recMu      sync.Mutex
 	recGen     map[string]int
+	animMu     sync.Mutex
+	animMem    map[string][]string
 }
 
 func NewApp() *App {
@@ -84,6 +86,7 @@ func NewApp() *App {
 		GeocodeURL: env("VECTORMCP_GEOCODE_URL", "https://geocoding-api.open-meteo.com/v1/search"),
 		tools:      map[string]Tool{},
 		recGen:     map[string]int{},
+		animMem:    map[string][]string{},
 	}
 	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools()} {
 		for _, t := range g {
@@ -240,6 +243,8 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func main() {
 	addr := "0.0.0.0:" + env("VECTORMCP_PORT", "8765")
 	log.Printf("vectormcp listening on %s", addr)
-	srv := &http.Server{Addr: addr, Handler: NewApp(), ReadHeaderTimeout: 10 * time.Second}
+	app := NewApp()
+	go app.warmAnimations(context.Background(), 2*time.Minute)
+	srv := &http.Server{Addr: addr, Handler: app, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }

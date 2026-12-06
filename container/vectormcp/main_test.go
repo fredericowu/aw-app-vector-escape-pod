@@ -26,7 +26,9 @@ import (
 
 	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 var jpegBytes = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xFF, 0xD9}
@@ -48,6 +50,9 @@ type fakeRobot struct {
 	played        [][3]uint32 // audio streams: frame rate, volume, bytes
 	stopForbidden bool
 	status        uint32 // robot_state status bits; 0 means on-charger
+	failList      int    // ListAnimations fails this many times with DeadlineExceeded first
+	failState     int    // EventStream fails this many times with DeadlineExceeded first
+	listCalls     int
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -123,6 +128,15 @@ func (f *fakeRobot) statusBits() uint32 {
 	return uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_ON_CHARGER)
 }
 func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalInterface_EventStreamServer) error {
+	f.mu.Lock()
+	fail := f.failState > 0
+	if fail {
+		f.failState--
+	}
+	f.mu.Unlock()
+	if fail {
+		return status.Error(codes.DeadlineExceeded, "no event")
+	}
 	return st.Send(&vectorpb.EventResponse{Event: &vectorpb.Event{EventType: &vectorpb.Event_RobotState{RobotState: &vectorpb.RobotState{
 		Status: f.statusBits(), HeadAngleRad: 0.5, TouchData: &vectorpb.TouchData{RawTouchValue: 7}}}}})
 }
