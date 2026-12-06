@@ -148,11 +148,13 @@
         {
           "slug": "vector",
           "name": "Vector",
-          "description": "Fast, terse voice persona for the Vector robot: one or two spoken sentences, no markdown.",
+          "description": "Fast, terse voice persona for the Vector robot: one or two spoken sentences, no markdown. Checks weather and drives the robot (emotions, dances, games) through a small scoped tool belt.",
           "system_prompt_file": "prompts/vector-system-prompt.md",
-          "model_slug": "openai-gpt-5-4-mini",
+          "model_slug": "claude-runner-sonnet",
           "group_slug": "vector-group",
-          "icon": "bot"
+          "icon": "bot",
+          "disable_harness_tools": true,
+          "agent_config_slug": "agent-config-vector"
         },
         {
           "slug": "vector-sonnet",
@@ -167,6 +169,23 @@
         }
       ],
       "agent_configs": [
+        {
+          "slug": "agent-config-vector",
+          "name": "Vector (voice)",
+          "description": "Tool belt for the vector voice agent: weather plus the robot's action tools, through the app-declared 'vector-voice' gateway profile.",
+          "mcp_servers": [
+            {
+              "name": "vector",
+              "server": "aw-gateway",
+              "profile": "vector-voice"
+            }
+          ],
+          "permissions": {
+            "share_network": true,
+            "workspace_access": false,
+            "verbose_replies": false
+          }
+        },
         {
           "slug": "agent-config-vector-sonnet",
           "name": "Vector - Sonnet",
@@ -200,6 +219,7 @@
         "get_lifetime_stats",
         "get_photo",
         "get_sensors",
+        "get_location",
         "get_settings",
         "get_status",
         "go_to_charger",
@@ -272,6 +292,7 @@
             "get_lifetime_stats",
             "get_photo",
             "get_sensors",
+            "get_location",
             "get_settings",
             "get_status",
             "go_to_charger",
@@ -325,6 +346,29 @@
             "wirepod_set_stt",
             "wirepod_set_weather",
             "wirepod_version",
+            "load_skill"
+          ]
+        },
+        "vector-voice": {
+          "upstreams": [
+            "vector",
+            "weather",
+            "kb"
+          ],
+          "tools_allow": [
+            "get_current_weather",
+            "get_weather_forecast",
+            "list_behaviors",
+            "do_behavior",
+            "stop_behavior",
+            "cube_control",
+            "list_animations",
+            "play_animation",
+            "play_animation_trigger",
+            "set_eye_color",
+            "get_status",
+            "get_location",
+            "get_settings",
             "load_skill"
           ]
         }

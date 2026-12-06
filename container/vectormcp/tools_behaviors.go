@@ -51,6 +51,26 @@ var behaviorCatalog = []Behavior{
 		What: "A happy celebration animation.", Needs: "Nothing."},
 	{Name: "sneeze", Kind: kindAnim, Anim: al("sneeze"), Risk: riskSafe, Category: "trick",
 		What: "A sneeze animation.", Needs: "Nothing."},
+	{Name: "happy", Kind: kindAnim, Anim: al("greeting_happy,reacttoface_happy,eyepose_happy,excited"), Risk: riskSafe, Category: "emotion",
+		What: "A happy reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "excited", Kind: kindAnim, Anim: al("excited,amazing,celebrate"), Risk: riskSafe, Category: "emotion",
+		What: "An excited reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "sad", Kind: kindAnim, Anim: al("sad,unhappy,disappointed"), Risk: riskSafe, Category: "emotion",
+		What: "A sad reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "angry", Kind: kindAnim, Anim: al("angry,frustrated,furious"), Risk: riskSafe, Category: "emotion",
+		What: "An angry reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "scared", Kind: kindAnim, Anim: al("scared,fear,afraid"), Risk: riskSafe, Category: "emotion",
+		What: "A scared reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "surprised", Kind: kindAnim, Anim: al("surprise,shocked,startled"), Risk: riskSafe, Category: "emotion",
+		What: "A surprised reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "love", Kind: kindAnim, Anim: al("iloveyou,love,petting_blissful"), Risk: riskSafe, Category: "emotion",
+		What: "A loving reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "curious", Kind: kindAnim, Anim: al("curious,lookinplace,interested"), Risk: riskSafe, Category: "emotion",
+		What: "A curious look-around animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "sleepy", Kind: kindAnim, Anim: al("sleepy,tired,gotosleep"), Risk: riskSafe, Category: "emotion",
+		What: "A sleepy yawn-style animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
+	{Name: "laugh", Kind: kindAnim, Anim: al("laugh,giggle,happy"), Risk: riskSafe, Category: "emotion",
+		What: "A laugh animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
 	{Name: "fist_bump", Kind: kindIntent, Target: "intent_play_fistbump", Risk: riskMotion, Category: "game",
 		What: "Vector lifts his arm for a fist bump; hold your fist against the lift.", Needs: "A person in front of him.", Aliases: al("fistbump,fist bump,bump")},
 	{Name: "blackjack", Kind: kindIntent, Target: "intent_play_blackjack", Risk: riskSafe, Category: "game",
@@ -146,8 +166,8 @@ func safetyGate(ctx context.Context, c *Conn, b Behavior) error {
 
 func behaviorTools() []Tool {
 	return []Tool{
-		{"list_behaviors", "List what Vector can do on request: tricks (backflip, dance), games (blackjack, fist bump, any game), cube actions (wheelie, roll, pick up), charger, explore. Each entry has name, kind, risk (safe|motion|driving), prerequisites and aliases. Optional category/filter; with check=true also reports whether the robot is ready now (on charger, picked up, cliff). Example: {\"category\":\"game\"}.",
-			schema(true, nil, map[string]any{"category": enum("Limit to one category", "trick", "game", "cube", "charger", "explore", "system"), "filter": str("Case-insensitive substring of name or description"), "check": boolean("Also read the robot's current readiness (needs the robot online)")}),
+		{"list_behaviors", "List what Vector can do on request: emotions (happy, sad, angry, scared, love...), tricks (backflip, dance), games (blackjack, fist bump, any game), cube actions (wheelie, roll, pick up), charger, explore. Each entry has name, kind, risk (safe|motion|driving), prerequisites and aliases. Optional category/filter; with check=true also reports whether the robot is ready now (on charger, picked up, cliff). Example: {\"category\":\"game\"}.",
+			schema(true, nil, map[string]any{"category": enum("Limit to one category", "emotion", "trick", "game", "cube", "charger", "explore", "system"), "filter": str("Case-insensitive substring of name or description"), "check": boolean("Also read the robot's current readiness (needs the robot online)")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
 				f := strings.ToLower(args.Str("filter"))
 				cat := args.Str("category")
@@ -180,7 +200,7 @@ func behaviorTools() []Tool {
 				}
 				return jsonResult(res), nil
 			}},
-		{"do_behavior", "Make Vector do one named behavior from list_behaviors: backflip, dance, fist_bump, blackjack, play_game, wheelie, roll_cube, pickup_cube, place_cube, go_to_charger, leave_charger, explore, look_around and more. Behaviors with risk motion/driving need confirm=true and are refused when Vector is picked up or (driving) at a cliff. Intent behaviors (games, dance, explore) start on the robot and keep running until stop_behavior. Example: {\"name\":\"fist_bump\",\"confirm\":true}.",
+		{"do_behavior", "Make Vector do one named behavior from list_behaviors: emotions (happy, sad, angry, scared, surprised, love, curious, sleepy, laugh), backflip, dance, fist_bump, blackjack, play_game, wheelie, roll_cube, pickup_cube, place_cube, go_to_charger, leave_charger, explore, look_around and more. Behaviors with risk motion/driving need confirm=true and are refused when Vector is picked up or (driving) at a cliff. Intent behaviors (games, dance, explore) start on the robot and keep running until stop_behavior. Example: {\"name\":\"fist_bump\",\"confirm\":true}.",
 			schema(true, []string{"name"}, map[string]any{"name": str("Behavior name or alias, see list_behaviors"), "confirm": boolean("Required for motion/driving behaviors: you checked Vector is on a safe flat surface")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
 				b, ok := findBehavior(args.Str("name"))

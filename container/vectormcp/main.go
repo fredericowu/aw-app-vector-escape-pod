@@ -58,30 +58,32 @@ type Tool struct {
 
 // App holds configuration shared by every tool.
 type App struct {
-	WirePod   string // base URL of wire-pod's HTTP API
-	DataDir   string // wire-pod data volume (read-only use, except StateDir)
-	StateDir  string
-	ImagesDir string
-	RobotIP   string // effective-IP override (WIREPOD_ROBOT_IP)
-	RobotPort string
-	HTTP      *http.Client
-	tools     map[string]Tool
-	recMu     sync.Mutex
-	recGen    map[string]int
+	WirePod    string // base URL of wire-pod's HTTP API
+	DataDir    string // wire-pod data volume (read-only use, except StateDir)
+	StateDir   string
+	ImagesDir  string
+	RobotIP    string // effective-IP override (WIREPOD_ROBOT_IP)
+	RobotPort  string
+	HTTP       *http.Client
+	GeocodeURL string // Open-Meteo geocoding search endpoint (overridable for tests)
+	tools      map[string]Tool
+	recMu      sync.Mutex
+	recGen     map[string]int
 }
 
 func NewApp() *App {
 	data := env("WIREPOD_DATA_DIR", "/data")
 	a := &App{
-		WirePod:   env("VECTORMCP_WIREPOD", "http://127.0.0.1:8080"),
-		DataDir:   data,
-		StateDir:  env("VECTORMCP_STATE", data+"/vectormcp"),
-		ImagesDir: env("VECTORMCP_IMAGES", "/images"),
-		RobotIP:   os.Getenv("WIREPOD_ROBOT_IP"),
-		RobotPort: env("VECTORMCP_ROBOT_PORT", "443"),
-		HTTP:      &http.Client{Timeout: 20 * time.Second},
-		tools:     map[string]Tool{},
-		recGen:    map[string]int{},
+		WirePod:    env("VECTORMCP_WIREPOD", "http://127.0.0.1:8080"),
+		DataDir:    data,
+		StateDir:   env("VECTORMCP_STATE", data+"/vectormcp"),
+		ImagesDir:  env("VECTORMCP_IMAGES", "/images"),
+		RobotIP:    os.Getenv("WIREPOD_ROBOT_IP"),
+		RobotPort:  env("VECTORMCP_ROBOT_PORT", "443"),
+		HTTP:       &http.Client{Timeout: 20 * time.Second},
+		GeocodeURL: env("VECTORMCP_GEOCODE_URL", "https://geocoding-api.open-meteo.com/v1/search"),
+		tools:      map[string]Tool{},
+		recGen:     map[string]int{},
 	}
 	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools()} {
 		for _, t := range g {

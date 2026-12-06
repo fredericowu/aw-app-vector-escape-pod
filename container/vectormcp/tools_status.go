@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -238,6 +241,23 @@ func settingsTools() []Tool {
 				}
 				return jsonResult(jd), nil
 			}},
+		{"get_location", "The robot's configured location resolved to coordinates for weather: reads default_location from the robot's settings and geocodes it. Returns {location, name, country, latitude, longitude, time_zone}; pass latitude and longitude to the weather tools. Errors when no location is set (ask the user once, then call set_location). Example: {}.",
+			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
+				jd, err := a.settingsJdoc(ctx, args)
+				if err != nil {
+					return nil, err
+				}
+				loc, _ := jd["default_location"].(string)
+				loc = strings.TrimSpace(loc)
+				if loc == "" {
+					return nil, fmt.Errorf("no default_location is set on this robot; ask the user for the city once, then call set_location")
+				}
+				g, err := a.geocode(ctx, loc)
+				if err != nil {
+					return nil, err
+				}
+				return jsonResult(g), nil
+			}},
 		{"set_settings", "Change several settings in one call; only the fields you pass change. Fields: master_volume 0-5, eye_color (0-6 or teal/orange/yellow/lime/blue/purple/green), eye_hue+eye_saturation (0-1 floats, custom color), locale (e.g. en-US), default_location (city, e.g. \"Sao Paulo, Brazil\"), time_zone (IANA, e.g. America/Sao_Paulo), clock_24_hour, temp_is_fahrenheit, button_wakeword (hey_vector|alexa). Distance units are not exposed by wire-pod. Each write is followed by a settings resync. Returns the fresh settings. Example: {\"master_volume\":3,\"time_zone\":\"UTC\"}.",
 			schema(true, nil, map[string]any{"master_volume": intg("0 (mute) to 5"), "eye_color": str("preset"), "eye_hue": num("custom hue 0-1"), "eye_saturation": num("custom saturation 0-1"),
 				"locale": str("locale"), "default_location": str("location"), "time_zone": str("IANA zone"), "clock_24_hour": boolean("24h clock"),
@@ -394,4 +414,48 @@ func settingsTools() []Tool {
 				return map[string]any{"time_zone": args.Str("time_zone")}, nil
 			}),
 	}
+}
+
+// geocode resolves "City" or "City, Country/Region" to coordinates with Open-Meteo's keyless geocoder.
+func (a *App) geocode(ctx context.Context, loc string) (map[string]any, error) {
+	parts := strings.Split(loc, ",")
+	name := strings.TrimSpace(parts[0])
+	qualifier := ""
+	if len(parts) > 1 {
+		qualifier = strings.ToLower(strings.TrimSpace(strings.Join(parts[1:], ",")))
+	}
+	u := a.GeocodeURL + "?count=10&format=json&name=" + url.QueryEscape(name)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("geocoding %q failed: %v", loc, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("geocoding %q failed: HTTP %d", loc, resp.StatusCode)
+	}
+	var out struct {
+		Results []struct {
+			Name        string  `json:"name"`
+			Country     string  `json:"country"`
+			CountryCode string  `json:"country_code"`
+			Admin1      string  `json:"admin1"`
+			Latitude    float64 `json:"latitude"`
+			Longitude   float64 `json:"longitude"`
+			Timezone    string  `json:"timezone"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("geocoding %q: bad response: %v", loc, err)
+	}
+	for _, r := range out.Results {
+		if qualifier != "" && !strings.EqualFold(r.Country, qualifier) && !strings.EqualFold(r.CountryCode, qualifier) && !strings.EqualFold(r.Admin1, qualifier) {
+			continue
+		}
+		return map[string]any{"location": loc, "name": r.Name, "country": r.Country, "latitude": r.Latitude, "longitude": r.Longitude, "time_zone": r.Timezone}, nil
+	}
+	return nil, fmt.Errorf("could not find coordinates for %q; ask the user for a clearer city, then call set_location", loc)
 }

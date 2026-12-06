@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -9,7 +12,7 @@ import (
 )
 
 func (f *fakeRobot) ListAnimations(context.Context, *vectorpb.ListAnimationsRequest) (*vectorpb.ListAnimationsResponse, error) {
-	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_sneeze_01"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}}}, nil
+	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_sneeze_01"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}, {Name: "anim_eyepose_sad"}}}, nil
 }
 func (f *fakeRobot) PlayAnimation(_ context.Context, r *vectorpb.PlayAnimationRequest) (*vectorpb.PlayAnimationResponse, error) {
 	f.rec("anim:" + r.Animation.Name)
@@ -129,5 +132,46 @@ func TestStopBehaviorReleasesControl(t *testing.T) {
 	r := e.call(t, "stop_behavior", nil)
 	if r.IsError || !e.robot.has("stop") || !e.robot.released {
 		t.Fatalf("%+v %v", r, e.robot.calls)
+	}
+}
+
+func TestEmotionBehaviors(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "list_behaviors", map[string]any{"category": "emotion"})
+	if r.IsError || !strings.Contains(r.Content[0].Text, `"sad"`) || strings.Contains(r.Content[0].Text, "backflip") {
+		t.Fatalf("emotion category: %+v", r)
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "sad"})
+	if r.IsError || !strings.Contains(r.Content[0].Text, "anim_eyepose_sad") {
+		t.Fatalf("emotions are safe (no confirm) and play the first matching animation: %+v", r)
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "angry"})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "no animation matching") {
+		t.Fatalf("a robot without the animation must say so: %+v", r)
+	}
+}
+
+func TestHappyPrefersAHappyAnimationOverAnUnhappyOne(t *testing.T) {
+	names := []string{"anim_eyepose_unhappy", "anim_greeting_happy_01"}
+	b, _ := findBehavior("happy")
+	got, ok := resolveAnim(names, b.Anim)
+	if !ok || got != "anim_greeting_happy_01" {
+		t.Fatalf("happy picked %q (ok=%v), want anim_greeting_happy_01", got, ok)
+	}
+}
+
+func TestGetLocationGeocodesTheConfiguredCity(t *testing.T) {
+	var q string
+	gs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.Query().Get("name")
+		io.WriteString(w, `{"results":[{"name":"Berlin","country":"United States","country_code":"US","latitude":44.4,"longitude":-71.2,"timezone":"America/New_York"},{"name":"Berlin","country":"Germany","country_code":"DE","latitude":52.52,"longitude":13.41,"timezone":"Europe/Berlin"}]}`)
+	}))
+	defer gs.Close()
+	t.Setenv("VECTORMCP_GEOCODE_URL", gs.URL)
+	e := newEnv(t, true)
+	e.wp.settings["default_location"] = "Berlin, Germany"
+	r := e.call(t, "get_location", nil)
+	if r.IsError || q != "Berlin" || !strings.Contains(r.Content[0].Text, "52.52") || !strings.Contains(r.Content[0].Text, "Europe/Berlin") {
+		t.Fatalf("q=%q %+v", q, r)
 	}
 }

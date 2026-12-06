@@ -27,6 +27,7 @@ act on the one paired robot unless several are paired; then pass `serial` (see S
 - `get_lifetime_stats`: uptime, distance driven, battery cycles.
 
 ### Settings (all go through wire-pod, then resync)
+- `get_location`: the robot's `default_location` geocoded to `latitude`/`longitude` (+ `time_zone`) for the weather tools; errors when no location is set.
 - `get_settings`: the whole RobotSettings jdoc (volume, eye color, location, time zone, clock, units, locale, wake button).
 - `set_settings`: several fields at once, only passed ones change: `master_volume` 0-5, `eye_color`, `eye_hue`+`eye_saturation` (0-1), `locale`, `default_location`, `time_zone`, `clock_24_hour`, `temp_is_fahrenheit`, `button_wakeword` (hey_vector|alexa).
 - `set_volume`: `level` 0-5.
@@ -56,7 +57,7 @@ act on the one paired robot unless several are paired; then pass `serial` (see S
 - `trigger_wake_word`: fake a button press; dev/OSKR robots only.
 
 ### Behaviors, games and tricks
-- `list_behaviors`: what Vector can do on request. Optional `category` (trick|game|cube|charger|explore|system), `filter`, `check=true` (adds readiness: on charger, picked up, cliff).
+- `list_behaviors`: what Vector can do on request. Optional `category` (emotion|trick|game|cube|charger|explore|system), `filter`, `check=true` (adds readiness: on charger, picked up, cliff).
 - `do_behavior`: `name` (or alias), `confirm=true` for anything with risk motion/driving. Refused when Vector is picked up or held, and (driving) when his cliff sensor sees an edge. Games, dance and explore start on the robot and keep running until `stop_behavior`.
 - `stop_behavior`: ends a running game, trick or explore and returns him to normal behavior.
 - `cube_control`: `action` connect | disconnect | flash_lights.
@@ -97,6 +98,8 @@ wire-pod answers the intents it knows. **Anything wire-pod's built-ins do not ma
 
 | User says (EN / PT) | Call | Notes |
 |---|---|---|
+| "be happy / sad / angry" / "fica feliz / triste / bravo" | `do_behavior {name:"happy"}` (also `excited`, `sad`, `angry`, `scared`, `surprised`, `love`, `curious`, `sleepy`, `laugh`) | Face and body animation, no confirm needed. Not on the robot's firmware: the tool says "no animation matching"; try `list_animations {filter:"happy"}` then `play_animation`. |
+| "what's the weather" / "como está o tempo" | `aw__weather__get_current_weather` (`get_weather_forecast` for later), coordinates from `get_location` (the weather tools need numeric `lat`/`lon`, never a city name) | Ask the city once and `set_location` only if `get_location` says none is set. One spoken sentence. |
 | "do a backflip" / "faz um backflip" | `do_behavior {name:"backflip", confirm:true}` | Flat surface. If the robot has no flip animation the tool says so; offer `dance` or `list_animations {filter:"flip"}`. |
 | "dance" / "dança" | `do_behavior {name:"dance", confirm:true}` | Runs until it ends; `stop_behavior` to cut it. |
 | "play blackjack" / "joga blackjack" | `do_behavior {name:"blackjack"}` | Needs a person in front of him. End with `stop_behavior`. |
@@ -119,6 +122,15 @@ Rules for behaviors:
 - Intent behaviors (blackjack, dance, explore, fist_bump...) report "started"; the robot silently ignores an intent its firmware lacks, so if nothing happens say so.
 - Speaking while acting: do the behavior first, then confirm in one short sentence ("Done, that was a fist bump."). Do not call `say_text` yourself for a spoken request: your reply is read out.
 - Spoken requests: answer in the user's language, one sentence, no lists.
+
+## Emotions and animations
+
+`list_behaviors {category:"emotion"}` lists the feelings he can act out. For anything else search the animation list:
+`list_animations {filter:"happy"}` (also try greeting, sad, angry, love, surprise, sleep) and `play_animation {name}`;
+`play_animation_trigger` lets the robot pick a variant. `set_eye_color` changes his eyes to match a mood; put it back.
+Phrases (EN / PT): "be happy" / "fica feliz" -> happy; "be sad" / "fica triste" -> sad; "get angry" / "fica bravo" -> angry;
+"act scared" / "com medo" -> scared; "I love you" / "eu te amo" -> love; "laugh" / "ri" -> laugh; "dance" / "dança" ->
+`dance` (needs confirm); "play a game" / "vamos jogar" -> `play_game`.
 
 ## Safety rules
 
