@@ -7,8 +7,7 @@ package wirepod_ttr
 //   OPENAI_KEY      the same key Whisper uses. Knowledge.Key is deliberately NOT used: here it is the
 //                   Agents Platform key, which api.openai.com rejects with 401.
 //
-// "auto" speaks with OpenAI when the reply is not English (a text heuristic: Whisper's detected language
-// never reaches this code path) and with the robot voice otherwise. Any OpenAI failure is logged with its
+// "auto" speaks every reply, English included, with OpenAI. Any OpenAI failure is logged with its
 // status (keys redacted), recorded in the TTS status file and answered with the robot voice, so Vector
 // never goes silent.
 
@@ -124,6 +123,14 @@ func awIsEnglish(text string) bool {
 	return foreign*2 <= en
 }
 
+// awLang is a coarse language tag for the log line: "en" or "other".
+func awLang(text string) string {
+	if awIsEnglish(text) {
+		return "en"
+	}
+	return "other"
+}
+
 // awChooseTTS picks the engine for one reply and says why (the reason is logged).
 func awChooseTTS(mode, text, key string) (engine, reason string) {
 	switch mode {
@@ -135,16 +142,11 @@ func awChooseTTS(mode, text, key string) (engine, reason string) {
 		}
 		return awTTSOpenAI, "tts_service=openai"
 	}
+	// auto: every language, English included, is spoken by OpenAI; the robot voice is only the fallback.
 	if key == "" {
-		if awIsEnglish(text) {
-			return awTTSVector, "auto: english reply"
-		}
-		return awTTSVector, "auto: non-english reply but openai_api_key is empty"
+		return awTTSVector, "auto: openai_api_key is empty"
 	}
-	if awIsEnglish(text) {
-		return awTTSVector, "auto: english reply"
-	}
-	return awTTSOpenAI, "auto: non-english reply"
+	return awTTSOpenAI, "auto: openai for every language"
 }
 
 // --- status ------------------------------------------------------------------------------------
@@ -289,7 +291,7 @@ func awTTSDone(engine string, err error) {
 		return
 	}
 	if err != nil {
-		logger.Println("[tts] ERROR " + awRedact(err.Error()) + "; falling back to the robot voice")
+		logger.Println("[tts] engine=robot fallback=true reason=" + fmt.Sprintf("%q", awRedact(err.Error())))
 		awTTSRecord(awTTSVector, "fallback after openai failure", err)
 		return
 	}
@@ -304,8 +306,8 @@ type awAudioStream interface {
 }
 
 // awPlayPCM streams 16 kHz chunks to the robot and waits for its verdict. Unlike the stock player it
-// returns send errors and the robot's playback failure, so awTTSDone only records a success when the
-// robot actually played the audio. pace is the delay between chunks.
+// returns send errors and the robot's explicit playback failure. A stream that ends or goes quiet after all
+// audio was sent counts as played: falling back to the robot voice then would speak the reply twice. pace is the delay between chunks.
 func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) error {
 	send := func(r *vectorpb.ExternalAudioStreamRequest) error { return st.Send(r) }
 	if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamPrepare{
@@ -338,7 +340,11 @@ func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) erro
 			}
 			if err != nil {
 				if err == io.EOF {
-					err = fmt.Errorf("stream closed before the robot confirmed playback")
+					// All audio was sent and the robot closed the stream without a verdict: it played.
+					// An error here would trigger the robot-voice fallback and speak the reply twice.
+					logger.Println("[tts] robot closed the stream without confirming playback; treating as played")
+					done <- nil
+					return
 				}
 				done <- fmt.Errorf("robot playback: %w", err)
 				return
@@ -349,7 +355,9 @@ func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) erro
 	case err := <-done:
 		return err
 	case <-time.After(wait):
-		return fmt.Errorf("robot playback: no confirmation within %s", wait)
+		// Same reason as EOF above: every chunk went out, so a missing verdict must not cause a second voice.
+		logger.Println(fmt.Sprintf("[tts] no playback confirmation within %s; treating as played", wait))
+		return nil
 	}
 }
 

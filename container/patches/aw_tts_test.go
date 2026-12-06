@@ -49,8 +49,9 @@ func TestChooseTTS(t *testing.T) {
 		{"openai", en, "k", awTTSOpenAI},
 		{"openai", en, "", awTTSVector},
 		{"auto", pt, "k", awTTSOpenAI},
-		{"auto", en, "k", awTTSVector},
+		{"auto", en, "k", awTTSOpenAI},
 		{"auto", pt, "", awTTSVector},
+		{"auto", en, "", awTTSVector},
 	}
 	for _, c := range cases {
 		if got, why := awChooseTTS(c.mode, c.text, c.key); got != c.want || why == "" {
@@ -168,8 +169,8 @@ func TestSelectTTSAutoPortuguese(t *testing.T) {
 	if awSelectTTS("Olá, você está bem?", false) != awTTSOpenAI {
 		t.Fatal("auto + Portuguese reply must use OpenAI")
 	}
-	if awSelectTTS("Hello there, my friend.", false) != awTTSVector {
-		t.Fatal("auto + English reply must use the robot voice")
+	if awSelectTTS("Hello there, my friend.", false) != awTTSOpenAI {
+		t.Fatal("auto + English reply must use OpenAI too")
 	}
 }
 
@@ -250,8 +251,8 @@ func TestPlayPCMReportsRobotOutcome(t *testing.T) {
 		{"robot reports failure", &fakeStream{resp: []*vectorpb.ExternalAudioStreamResponse{playbackMsg(false)}}, "playback failure"},
 		{"chunk send fails", &fakeStream{sendAt: 2, sendErr: errors.New("rpc broken")}, "rpc broken"},
 		{"prepare send fails", &fakeStream{sendAt: 1, sendErr: errors.New("rpc broken")}, "prepare"},
-		{"stream ends with no verdict", &fakeStream{recvErr: io.EOF}, "before the robot confirmed"},
-		{"robot never answers", &fakeStream{recvWait: make(chan struct{})}, "no confirmation"},
+		{"stream ends with no verdict (already played)", &fakeStream{recvErr: io.EOF}, ""},
+		{"robot never answers (already played)", &fakeStream{recvWait: make(chan struct{})}, ""},
 	}
 	for _, c := range cases {
 		err := awPlayPCM(c.st, chunks, 0, 50*time.Millisecond)

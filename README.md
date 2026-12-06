@@ -182,7 +182,7 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | `stt_service` | `vosk` | `vosk` (local, one language) or `whisper` (OpenAI Whisper API: English and Portuguese both work). Applied on every start, also on an already set-up pod |
 | `whisper_language_mode` | `auto` | `auto`: OpenAI detects each utterance's language (English and Portuguese both work); `pinned`: declare the pod's saved language. The saved language still selects wire-pod's intent set |
 | `openai_api_key` | empty | secret; needed for `whisper`. Audio is sent to OpenAI. Empty key: the pod logs an error and falls back to vosk |
-| `tts_service` | `auto` | how replies are spoken: `vector` (robot voice, English only), `openai` (OpenAI TTS always) or `auto` (OpenAI for non-English replies, robot voice for English). Needs `stt_service=whisper` |
+| `tts_service` | `auto` | how replies are spoken: `vector` (robot voice, English only), `openai` (OpenAI TTS always) or `auto` (OpenAI for every language, English included; the robot voice only if the OpenAI call fails). Needs `stt_service=whisper` |
 | `tts_voice` | `nova` | OpenAI voice: `nova`, `alloy`, `onyx`, `fable`, `shimmer`, `echo` |
 | `kg_intentgraph` | `true` | wire-pod `intentgraph` when `agent_answers` is on; re-applied on every start |
 | `disable_mdns` | `true` | `false` only for a host-networked Linux container |
