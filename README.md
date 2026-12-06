@@ -14,6 +14,13 @@ You get:
   app's data dir so updates and redeploys never forget your robots;
 - a **window** that opens wire-pod's own UI, where you pair and activate a robot from the browser
   over Bluetooth (Web Bluetooth, Chrome or Edge);
+- a **Server Settings** window straight to wire-pod's speech, LLM and weather settings, plus a
+  **Workspace menu** entry that opens the main UI. Pairing and activation live in the main window
+  (its *Bot Setup* flow); wire-pod's per-robot pages need a robot selected first, so they are
+  reached from there rather than opened cold. Both windows are wire-pod behind the workspace's
+  HTTPS proxy, so Web Bluetooth works;
+- `vic-cloud` baked into the image (pinned commit, sha256-verified at build) so wire-pod's SSH setup
+  for OSKR robots works; the entrypoint installs it into the data volume if absent;
 - a second window with the three setup steps and a "start the container" button;
 - `announcer/escapepod_announce.py`, a small cross-platform helper that makes `escapepod.local`
   resolve to the machine hosting the pod, which is the one thing a container cannot always do for

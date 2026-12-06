@@ -72,3 +72,21 @@ def test_env_placeholders_use_the_core_grammar_and_have_schema_defaults():
         m = re.fullmatch(r"\$\{config\.(\w+)\}", value)
         assert m, f"{name}={value!r} is not a plain ${{config.<key>}} placeholder"
         assert "default" in props[m.group(1)], f"{m.group(1)} needs a schema default"
+
+
+def test_wire_pod_pages_are_windows_and_nav_opens_the_main_one():
+    wins = {w["id"]: w["body"] for w in M["contributes"]["windows"]}
+    paths = {i: b["path"] for i, b in wins.items() if b["type"] == "managed_app"}
+    # only pages that work cold: /sdkapp/*.html need a ?serial= robot selection (null otherwise)
+    assert paths == {
+        "vector-escape-pod.main": "/",
+        "vector-escape-pod.settings": "/setup.html",
+    }
+    nav = M["contributes"]["nav"]
+    assert [n["opens"] for n in nav] == ["vector-escape-pod.main"] and nav[0]["section"] == "workspace"
+
+
+def test_vic_cloud_is_baked_in_with_a_checksum_and_installed_by_the_entrypoint():
+    df = (ROOT / "container" / "Dockerfile").read_text()
+    assert re.search(r"ADD --checksum=sha256:[0-9a-f]{64}\s+\\\s*\n?\s*https://raw\.githubusercontent\.com/kercre123/wire-pod/[0-9a-f]{40}/vector-cloud/build/vic-cloud", df)
+    assert "vector-cloud/build/vic-cloud" in (ROOT / "container" / "aw-entrypoint.sh").read_text()
