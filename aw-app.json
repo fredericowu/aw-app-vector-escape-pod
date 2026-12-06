@@ -78,6 +78,36 @@
         }
       },
       {
+        "id": "vector-escape-pod.bot-setup",
+        "title": "Vector: Bot Setup",
+        "icon": "bluetooth",
+        "body": {
+          "type": "managed_app",
+          "kind": "web",
+          "path": "/setup.html"
+        }
+      },
+      {
+        "id": "vector-escape-pod.settings",
+        "title": "Vector: Settings",
+        "icon": "settings",
+        "body": {
+          "type": "managed_app",
+          "kind": "web",
+          "path": "/sdkapp/settings.html"
+        }
+      },
+      {
+        "id": "vector-escape-pod.control",
+        "title": "Vector: Control",
+        "icon": "gamepad-2",
+        "body": {
+          "type": "managed_app",
+          "kind": "web",
+          "path": "/sdkapp/control.html"
+        }
+      },
+      {
         "id": "vector-escape-pod.setup",
         "title": "Escape Pod Setup",
         "body": {
@@ -97,6 +127,15 @@
         "id": "aw-vector-escape-pod",
         "path": "skills/aw-vector-escape-pod/SKILL.md",
         "description": "Activate and troubleshoot a Vector robot with the Escape Pod app: the escapepod.local name, the host-side announcer, ports and the pairing flow."
+      }
+    ],
+    "nav": [
+      {
+        "id": "vector-escape-pod.nav",
+        "label": "Vector Escape Pod",
+        "icon": "bot",
+        "section": "workspace",
+        "opens": "vector-escape-pod.main"
       }
     ]
   },

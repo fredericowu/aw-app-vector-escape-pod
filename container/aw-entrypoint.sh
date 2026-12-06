@@ -37,6 +37,18 @@ mirror_back() {
     done
 }
 
+# 3. Missing vic-cloud. The SSH setup for OSKR robots reads
+#    vector-cloud/build/vic-cloud, which the upstream image lacks. Install the
+#    checksum-verified copy baked into this image (kept in the persistent volume,
+#    where the upstream entrypoint links vector-cloud/build).
+VIC_SRC="${AW_VIC_CLOUD:-/opt/aw/vic-cloud}"
+if [ -f "${VIC_SRC}" ] && [ ! -s "${DATA_ROOT}/vector-cloud/build/vic-cloud" ]; then
+    mkdir -p "${DATA_ROOT}/vector-cloud/build"
+    cp "${VIC_SRC}" "${DATA_ROOT}/vector-cloud/build/vic-cloud.aw-tmp" \
+        && chmod 0755 "${DATA_ROOT}/vector-cloud/build/vic-cloud.aw-tmp" \
+        && mv "${DATA_ROOT}/vector-cloud/build/vic-cloud.aw-tmp" "${DATA_ROOT}/vector-cloud/build/vic-cloud"
+fi
+
 # Before the upstream entrypoint relinks (a restart keeps the container layer,
 # so a regular file there may be newer than the volume copy).
 mirror_back

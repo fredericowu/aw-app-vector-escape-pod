@@ -100,3 +100,16 @@ def test_sigterm_is_forwarded_and_triggers_a_final_mirror(tmp_path):
     proc.terminate()
     proc.wait(timeout=10)
     assert "late" in (data / "chipper" / "apiConfig.json").read_text()
+
+
+def test_installs_vic_cloud_into_the_volume_without_overwriting(tmp_path, monkeypatch):
+    app, data = layout(tmp_path)
+    src = tmp_path / "vic-cloud"
+    src.write_bytes(b"\x7fELFv1")
+    monkeypatch.setenv("AW_VIC_CLOUD", str(src))
+    run(app, data, ["true"])
+    dest = data / "vector-cloud" / "build" / "vic-cloud"
+    assert dest.read_bytes() == b"\x7fELFv1" and os.access(dest, os.X_OK)
+    dest.write_bytes(b"\x7fELFcustom")
+    run(app, data, ["true"])
+    assert dest.read_bytes() == b"\x7fELFcustom"
