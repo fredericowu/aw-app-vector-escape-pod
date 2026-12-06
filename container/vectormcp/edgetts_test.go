@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -198,3 +199,32 @@ func TestListVoicesFilters(t *testing.T) {
 }
 
 var _ = time.Second
+
+func TestEdgeSynthesizeStalledUpgradeHonoursContext(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis.Close()
+	go func() { // accept and never answer the upgrade
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	old, oldA := edgeWSURL, edgeAttempts
+	edgeWSURL, edgeAttempts = "ws://"+lis.Addr().String(), 1
+	defer func() { edgeWSURL, edgeAttempts = old, oldA }()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := edgeSynthesize(ctx, "en-US-AriaNeural", "+0%", "+0Hz", "hi"); err == nil {
+		t.Fatal("expected an error")
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("stalled upgrade held the call for %v", d)
+	}
+}

@@ -293,17 +293,38 @@ func edgeSynthesizeOnce(ctx context.Context, voice, rate, pitch, text string) ([
 	cfg.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	cfg.Header.Set("Cookie", "muid="+strings.ToUpper(randHex(16))+";")
 	cfg.Dialer = &net.Dialer{Timeout: 15 * time.Second}
-	ws, err := websocket.DialConfig(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("edge tts: connect: %w", err)
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+	}
+	// The pinned x/net client has no context support and its upgrade read has no deadline, so run the
+	// dial in a goroutine and abandon it (closing a late connection) when the context ends.
+	type dialed struct {
+		ws  *websocket.Conn
+		err error
+	}
+	ch := make(chan dialed, 1)
+	go func() { ws, err := websocket.DialConfig(cfg); ch <- dialed{ws, err} }()
+	var ws *websocket.Conn
+	select {
+	case <-ctx.Done():
+		go func() {
+			if d := <-ch; d.ws != nil {
+				d.ws.Close()
+			}
+		}()
+		return nil, fmt.Errorf("edge tts: connect: %w", ctx.Err())
+	case d := <-ch:
+		if d.err != nil {
+			return nil, fmt.Errorf("edge tts: connect: %w", d.err)
+		}
+		ws = d.ws
 	}
 	defer ws.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		ws.SetDeadline(dl)
-	} else {
-		ws.SetDeadline(time.Now().Add(60 * time.Second))
-	}
-	go func() { <-ctx.Done(); ws.Close() }()
+	dl, _ := ctx.Deadline()
+	ws.SetDeadline(dl)
+	defer context.AfterFunc(ctx, func() { ws.Close() })()
 
 	cfgMsg := "X-Timestamp:" + jsDate() + "\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n" +
 		`{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}` + "\r\n"
