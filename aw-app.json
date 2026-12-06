@@ -393,6 +393,12 @@
         "version": ">=0.1.0",
         "required": false,
         "reason": "This app ships a static mcp.json (the 'vector' server) that MCP Gateway discovers and merges; without the gateway no agent can reach the robot tools."
+      },
+      {
+        "id": "kb",
+        "version": ">=0.1.0",
+        "required": false,
+        "reason": "The vector-sonnet agent has no workspace filesystem and loads its aw-vector skill through the kb app's load_skill tool, exposed by the 'vector' gateway profile. Without kb that agent cannot start; the robot tools and the voice agent still work."
       }
     ]
   },
