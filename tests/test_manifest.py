@@ -124,3 +124,25 @@ def test_image_ships_the_sidecar_and_the_sdk_is_pinned_to_wirepods():
     assert "AS vectormcp" in df and "/opt/aw/vectormcp" in df and "go test" in df
     gomod = (ROOT / "container" / "vectormcp" / "go.mod").read_text()
     assert "fforchino/vector-go-sdk v0.0.0-20231108155304-62168f3595d6" in gomod
+
+
+def test_vector_sonnet_agent_reaches_the_vector_tools_through_an_app_declared_profile():
+    c = M["contributes"]
+    agent = next(a for a in c["agents"]["agents"] if a["slug"] == "vector-sonnet")
+    assert agent["model_slug"] == "claude-runner-sonnet"
+    assert agent["disable_harness_tools"] is True
+    cfg = next(x for x in c["agents"]["agent_configs"] if x["slug"] == agent["agent_config_slug"])
+    ref = cfg["mcp_servers"][0]
+    assert ref["server"] == "aw-gateway" and ref["profile"] in c["mcp"]["profiles"]
+    prof = c["mcp"]["profiles"][ref["profile"]]
+    assert "vector" in prof["upstreams"]
+    # the whole tool surface plus load_skill (the prompt's first action)
+    assert set(prof["tools_allow"]) == set(c["mcp"]["provides"]) | {"load_skill"}
+    prompt = (ROOT / agent["system_prompt_file"]).read_text()
+    assert 'load_skill(name="aw-vector")' in prompt
+
+
+def test_aw_vector_skill_names_every_tool():
+    skill = (ROOT / "skills" / "aw-vector" / "SKILL.md").read_text()
+    missing = [t for t in M["contributes"]["mcp"]["provides"] if f"`{t}`" not in skill]
+    assert missing == []

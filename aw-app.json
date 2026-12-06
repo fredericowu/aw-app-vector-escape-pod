@@ -148,6 +148,36 @@
           "model_slug": "openai-gpt-5-4-mini",
           "group_slug": "vector-group",
           "icon": "bot"
+        },
+        {
+          "slug": "vector-sonnet",
+          "name": "Vector - Sonnet",
+          "description": "Operates a paired Vector robot through the vector MCP tools (speech, motion, camera, settings, wire-pod admin). Runner-based Sonnet agent, not the fast voice persona.",
+          "system_prompt_file": "prompts/vector-sonnet-system-prompt.md",
+          "model_slug": "claude-runner-sonnet",
+          "disable_harness_tools": true,
+          "agent_config_slug": "agent-config-vector-sonnet",
+          "icon": "bot",
+          "capabilities": "Drives one paired Vector robot: speaks, moves, takes photos, changes settings and administers wire-pod. Loads the aw-vector skill first. Never calls wirepod_restart, wirepod_delete_bot or wirepod_regenerate_certs without the user's explicit instruction."
+        }
+      ],
+      "agent_configs": [
+        {
+          "slug": "agent-config-vector-sonnet",
+          "name": "Vector - Sonnet",
+          "description": "Tool belt for vector-sonnet: this app's vector MCP tools plus load_skill, through the app-declared 'vector' gateway profile.",
+          "mcp_servers": [
+            {
+              "name": "vector",
+              "server": "aw-gateway",
+              "profile": "vector"
+            }
+          ],
+          "permissions": {
+            "share_network": true,
+            "workspace_access": false,
+            "verbose_replies": true
+          }
         }
       ]
     },
@@ -214,7 +244,78 @@
         "wirepod_set_stt",
         "wirepod_set_weather",
         "wirepod_version"
-      ]
+      ],
+      "profiles": {
+        "vector": {
+          "upstreams": [
+            "vector",
+            "kb"
+          ],
+          "tools_allow": [
+            "delete_face",
+            "delete_photo",
+            "drive_straight",
+            "drive_wheels",
+            "enroll_face",
+            "get_battery",
+            "get_lifetime_stats",
+            "get_photo",
+            "get_sensors",
+            "get_settings",
+            "get_status",
+            "go_to_charger",
+            "leave_charger",
+            "list_animations",
+            "list_faces",
+            "list_photos",
+            "list_robots",
+            "list_voices",
+            "mute",
+            "play_animation",
+            "play_animation_trigger",
+            "play_audio",
+            "pod_health",
+            "rename_face",
+            "robot_connection_test",
+            "say_text",
+            "say_with_voice",
+            "set_eye_color",
+            "set_head_angle",
+            "set_lift_height",
+            "set_location",
+            "set_mirror_mode",
+            "set_settings",
+            "set_timezone",
+            "set_volume",
+            "stop",
+            "take_photo",
+            "trigger_intent",
+            "trigger_wake_word",
+            "turn_in_place",
+            "unmute",
+            "wirepod_add_intent",
+            "wirepod_clear_chats",
+            "wirepod_delete_bot",
+            "wirepod_disconnect_robot",
+            "wirepod_edit_intent",
+            "wirepod_get_config",
+            "wirepod_get_knowledge_graph",
+            "wirepod_get_stt",
+            "wirepod_get_weather",
+            "wirepod_list_intents",
+            "wirepod_logs",
+            "wirepod_regenerate_certs",
+            "wirepod_remove_intent",
+            "wirepod_restart",
+            "wirepod_set_bot_name",
+            "wirepod_set_knowledge_graph",
+            "wirepod_set_stt",
+            "wirepod_set_weather",
+            "wirepod_version",
+            "load_skill"
+          ]
+        }
+      }
     }
   },
   "config_schema": {
