@@ -298,18 +298,18 @@ func speechTools() []Tool {
 			schema(true, nil, map[string]any{"filter": str("Case-insensitive substring filter")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withConn(ctx, args, func(c *Conn) (*Result, error) {
-					resp, err := c.ListAnimations(ctx, &vectorpb.ListAnimationsRequest{})
+					all, cached, err := a.animations(ctx, c, false)
 					if err != nil {
 						return nil, err
 					}
 					f := strings.ToLower(args.Str("filter"))
 					names := []string{}
-					for _, n := range resp.AnimationNames {
-						if f == "" || strings.Contains(strings.ToLower(n.Name), f) {
-							names = append(names, n.Name)
+					for _, n := range all {
+						if f == "" || strings.Contains(strings.ToLower(n), f) {
+							names = append(names, n)
 						}
 					}
-					return jsonResult(map[string]any{"count": len(names), "animations": names}), nil
+					return jsonResult(map[string]any{"count": len(names), "animations": names, "from_cache": cached}), nil
 				})
 			}},
 		{"play_animation", "Play a named animation (see list_animations). Example: {\"name\":\"anim_greeting_happy_01\"}.",

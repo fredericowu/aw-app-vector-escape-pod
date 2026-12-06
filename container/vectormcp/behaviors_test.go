@@ -5,13 +5,26 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (f *fakeRobot) ListAnimations(context.Context, *vectorpb.ListAnimationsRequest) (*vectorpb.ListAnimationsResponse, error) {
+	f.mu.Lock()
+	f.listCalls++
+	fail := f.failList > 0
+	if fail {
+		f.failList--
+	}
+	f.mu.Unlock()
+	if fail {
+		return nil, status.Error(codes.DeadlineExceeded, "ListAnimations request timed out")
+	}
 	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_sneeze_01"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}, {Name: "anim_eyepose_sad"}}}, nil
 }
 func (f *fakeRobot) PlayAnimation(_ context.Context, r *vectorpb.PlayAnimationRequest) (*vectorpb.PlayAnimationResponse, error) {
@@ -173,5 +186,60 @@ func TestGetLocationGeocodesTheConfiguredCity(t *testing.T) {
 	r := e.call(t, "get_location", nil)
 	if r.IsError || q != "Berlin" || !strings.Contains(r.Content[0].Text, "52.52") || !strings.Contains(r.Content[0].Text, "Europe/Berlin") {
 		t.Fatalf("q=%q %+v", q, r)
+	}
+}
+
+func TestBackflipRetriesSlowListAnimationsThenServesFromCache(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.failList = 2
+	r := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	if r.IsError || !e.robot.has("anim:anim_trick_backflip_01") || e.robot.listCalls != 3 {
+		t.Fatalf("must retry the slow ListAnimations then play: %+v calls=%d", r, e.robot.listCalls)
+	}
+	e.robot.failList = 99 // robot now never answers the list: the cache must carry it
+	r = e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	if r.IsError || e.robot.listCalls != 3 {
+		t.Fatalf("second backflip must not call ListAnimations: %+v calls=%d", r, e.robot.listCalls)
+	}
+	if _, err := os.Stat(e.app.animCachePath("00e00000")); err != nil {
+		t.Fatalf("cache must be persisted: %v", err)
+	}
+}
+
+func TestAnimationCacheSurvivesRestart(t *testing.T) {
+	e := newEnv(t, true)
+	if r := e.call(t, "list_animations", map[string]any{"filter": "backflip"}); r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	e.robot.failList = 99
+	app2 := NewApp() // a fresh process reads the persisted file
+	if n := app2.cachedAnimations("00e00000"); len(n) != 5 {
+		t.Fatalf("persisted list not reloaded: %v", n)
+	}
+}
+
+func TestListAnimationsFailureIsExplained(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.failList = 99
+	r := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "animation list") || e.robot.has("anim:anim_trick_backflip_01") {
+		t.Fatalf("no list and no cache must fail clearly without playing: %+v", r)
+	}
+}
+
+func TestDanceRetriesRobotState(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.failState = 2
+	r := e.call(t, "do_behavior", map[string]any{"name": "dance", "confirm": true})
+	if r.IsError || !contains(e.wp.paths(), "/api-sdk/cloud_intent") {
+		t.Fatalf("dance must survive two empty robot_state reads: %+v", r)
+	}
+	e.robot.failState = 99
+	e.wp.mu.Lock()
+	e.wp.log = nil
+	e.wp.mu.Unlock()
+	r = e.call(t, "do_behavior", map[string]any{"name": "dance", "confirm": true})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "after 3 tries") || contains(e.wp.paths(), "/api-sdk/cloud_intent") {
+		t.Fatalf("with no robot_state the gate stays closed and nothing is sent: %+v", r)
 	}
 }

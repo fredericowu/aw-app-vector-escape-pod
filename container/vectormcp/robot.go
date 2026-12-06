@@ -204,8 +204,30 @@ func (a *App) withControl(ctx context.Context, args Args, fn func(context.Contex
 	})
 }
 
-// robotState reads one RobotState event from the event stream.
+// robotState reads one RobotState event from the event stream. A fresh stream sometimes delivers nothing
+// before its deadline (robot busy or just woken), so it retries a few times before giving up.
 func robotState(ctx context.Context, c *Conn) (*vectorpb.RobotState, error) {
+	var last error
+	for i := 0; i < robotStateAttempts; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		rs, err := robotStateOnce(ctx, c)
+		if err == nil {
+			return rs, nil
+		}
+		last = err
+		time.Sleep(500 * time.Millisecond)
+	}
+	if last == nil {
+		last = ctx.Err()
+	}
+	return nil, fmt.Errorf("%v (after %d tries)", last, robotStateAttempts)
+}
+
+const robotStateAttempts = 3
+
+func robotStateOnce(ctx context.Context, c *Conn) (*vectorpb.RobotState, error) {
 	sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	st, err := c.EventStream(sctx, &vectorpb.EventRequest{ListType: &vectorpb.EventRequest_WhiteList{

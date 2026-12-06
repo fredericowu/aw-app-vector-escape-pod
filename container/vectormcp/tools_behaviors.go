@@ -233,15 +233,17 @@ func behaviorTools() []Tool {
 					defer c.stopMotors()
 					switch b.Kind {
 					case kindAnim:
-						resp, err := c.ListAnimations(ctx, &vectorpb.ListAnimationsRequest{})
+						names, cached, err := a.animations(ctx, c, false)
 						if err != nil {
-							return nil, err
-						}
-						var names []string
-						for _, n := range resp.AnimationNames {
-							names = append(names, n.Name)
+							return nil, fmt.Errorf("%s: %v", b.Name, err)
 						}
 						an, ok := resolveAnim(names, b.Anim)
+						if !ok && cached {
+							// the cached list may predate a firmware update: refresh once before giving up
+							if fresh, _, ferr := a.animations(ctx, c, true); ferr == nil {
+								an, ok = resolveAnim(fresh, b.Anim)
+							}
+						}
 						if !ok {
 							return nil, fmt.Errorf("%s: this robot has no animation matching %v; try list_animations with a filter", b.Name, b.Anim)
 						}
