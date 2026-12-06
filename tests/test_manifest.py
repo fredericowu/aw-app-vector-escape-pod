@@ -90,3 +90,9 @@ def test_vic_cloud_is_baked_in_with_a_checksum_and_installed_by_the_entrypoint()
     df = (ROOT / "container" / "Dockerfile").read_text()
     assert re.search(r"ADD --checksum=sha256:[0-9a-f]{64}\s+\\\s*\n?\s*https://raw\.githubusercontent\.com/kercre123/wire-pod/[0-9a-f]{40}/vector-cloud/build/vic-cloud", df)
     assert "vector-cloud/build/vic-cloud" in (ROOT / "container" / "aw-entrypoint.sh").read_text()
+
+
+def test_robot_ip_is_a_config_option_wired_to_the_entrypoint():
+    assert M["runtime"]["env"]["WIREPOD_ROBOT_IP"] == "${config.robot_ip}"
+    assert M["config_schema"]["properties"]["robot_ip"]["default"] == ""
+    assert "WIREPOD_ROBOT_IP" in (ROOT / "container" / "aw-entrypoint.sh").read_text()

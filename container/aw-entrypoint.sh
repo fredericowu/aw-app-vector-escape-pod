@@ -49,6 +49,31 @@ if [ -f "${VIC_SRC}" ] && [ ! -s "${DATA_ROOT}/vector-cloud/build/vic-cloud" ]; 
         && mv "${DATA_ROOT}/vector-cloud/build/vic-cloud.aw-tmp" "${DATA_ROOT}/vector-cloud/build/vic-cloud"
 fi
 
+# 4. Robot seen as the pod itself. Behind a VM or bridge (macOS podman machine, rootless
+#    bridge) every inbound connection arrives with the POD'S OWN address as its source, so
+#    wire-pod records the robot under that address and dials itself for SDK calls
+#    ("unknown service Anki.Vector.external_interface.ExternalInterface"). The source cannot be
+#    preserved, and the pod has no NET_ADMIN to DNAT it, so when the real robot address is
+#    configured (WIREPOD_ROBOT_IP) a tiny CONNECT proxy is put in front of wire-pod's gRPC
+#    client (it honours HTTPS_PROXY) and redirects dials to the pod's own address to the robot.
+ROBOT_IP="${WIREPOD_ROBOT_IP:-}"
+PROXY_BIN="${AW_ROBOTPROXY:-/opt/aw/robotproxy}"
+PROXY_ADDR="127.0.0.1:${AW_ROBOTPROXY_PORT:-8899}"
+if [ -n "${ROBOT_IP}" ]; then
+    if ! [[ "${ROBOT_IP}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+        echo "aw-entrypoint: WIREPOD_ROBOT_IP=${ROBOT_IP} is not an IPv4 address, ignoring" >&2
+    elif [ -x "${PROXY_BIN}" ]; then
+        ( while :; do
+            ROBOTPROXY_LISTEN="${PROXY_ADDR}" ROBOTPROXY_ROBOT_IP="${ROBOT_IP}" "${PROXY_BIN}" || true
+            sleep 1
+          done ) &
+        proxy_loop=$!
+        export HTTPS_PROXY="http://${PROXY_ADDR}" https_proxy="http://${PROXY_ADDR}"
+        export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
+        echo "aw-entrypoint: robot SDK dials to the pod's own address are redirected to ${ROBOT_IP}"
+    fi
+fi
+
 # Before the upstream entrypoint relinks (a restart keeps the container layer,
 # so a regular file there may be newer than the volume copy).
 mirror_back
@@ -70,5 +95,6 @@ while :; do
     kill -0 "${child}" 2>/dev/null || break
 done
 kill "${watcher}" 2>/dev/null || true
+[ -n "${proxy_loop:-}" ] && { pkill -P "${proxy_loop}" 2>/dev/null; kill "${proxy_loop}" 2>/dev/null; } || true
 mirror_back || true
 exit "${status}"

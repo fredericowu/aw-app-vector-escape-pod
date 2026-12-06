@@ -90,6 +90,29 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | `stt_language` | `en-US` | wire-pod `STT_LANGUAGE` |
 | `disable_mdns` | `true` | `false` only for a host-networked Linux container |
 | `timezone` | `UTC` | pod timezone |
+| `robot_ip` | empty | your Vector's real LAN IPv4; set it when the pod runs behind a VM or bridge (see below) |
+
+## The robot shows up as the pod's own address (macOS, rootless podman)
+
+Behind a VM or bridge every inbound connection reaches the pod with the **pod's own address** as its
+source, and that cannot be preserved (the port forward rewrites it before the pod sees it). wire-pod
+records the robot at that source address, so its SDK calls (`/api-sdk/volume`, control, ...) dial the
+pod itself and fail with `unknown service Anki.Vector.external_interface.ExternalInterface`.
+
+Set **Robot LAN address** (`robot_ip`) to the robot's real IPv4 (reserve it in your router). The
+entrypoint then starts `robotproxy`, a ~100 line static helper, and points wire-pod's HTTPS client at
+it; dials to the pod's own address (or its gateway) on 443 are redirected to the robot, every other
+connection passes through. Pairing, certificates and wire-pod's stored robot data are untouched, and
+the pod log shows each redirect (`robotproxy: 10.x.x.x:443 -> <robot ip>:443`). Limits: one robot per
+pod, and wire-pod's own file still lists the NAT address (that is what the proxy compensates for).
+
+## Host-side pieces (announcer)
+
+The platform has no contribution type for a host service (launchd/systemd), so the announcer cannot
+install itself. Closest option: the app ships it in `announcer/` and its skill carries the exact
+one-liner to install or update it on the host through `aw-workspace-cli remote-hosts exec-wait`.
+Nothing else is needed on the host: the UI window rides the workspace proxy, and the robot talks to the
+published 80/443/8084.
 
 ## Troubleshooting
 
@@ -99,6 +122,7 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | name resolves to the wrong IP | a second announcer (old pod, second host) is alive |
 | 443 or 8084 refuse connections | first-run language setup not finished, or another process holds the port |
 | container will not start, `rootlessport ... privileged port` | the sysctl above |
+| `unknown service ... ExternalInterface` on `/api-sdk/*` | set `robot_ip` (section above) |
 | no Bluetooth button | use Chrome or Edge over HTTPS (the workspace window is HTTPS) |
 
 ## Development

@@ -19,6 +19,20 @@ the four ports, exit 0 = healthy), `ip`, `run`, `uninstall`. macOS uses the
 built in `dns-sd`, Linux uses `avahi-publish` (`avahi-utils`). Keep
 `disable_mdns=true` in the app config when the host announces.
 
+## Robot IP behind NAT (SDK calls fail)
+
+On macOS (podman machine) or rootless bridge networking wire-pod records the robot under the pod's own
+address, so `/api-sdk/volume`, control etc. fail with `unknown service ...ExternalInterface`. Set the
+app config `robot_ip` to the robot's real LAN IPv4 (changing it recreates the container): the
+entrypoint starts `robotproxy` and redirects wire-pod's dials to the robot. The pod log then prints
+`robotproxy: <pod ip>:443 -> <robot ip>:443`. One robot per pod. Never delete the robot's RSA key files
+or certs while doing this.
+
+## Installing/updating the announcer on a linked host
+
+The platform cannot contribute a host service, so install it through the remote host (replace TAG):
+`aw-workspace-cli remote-hosts exec-wait --timeout 60 --host <host_id> 'mkdir -p ~/.local/share/aw-vector-escape-pod && curl -fsSL https://raw.githubusercontent.com/fredericowu/aw-app-vector-escape-pod/TAG/announcer/escapepod_announce.py -o ~/.local/share/aw-vector-escape-pod/escapepod_announce.py && python3 ~/.local/share/aw-vector-escape-pod/escapepod_announce.py install' < /dev/null`.
+
 ## Checks, in order
 
 1. `python3 escapepod_announce.py status` on the host: `name_ok` and `ports_ok`.
