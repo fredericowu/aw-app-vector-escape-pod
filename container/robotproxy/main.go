@@ -20,42 +20,37 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
 	"time"
 )
 
-// local reports whether host is an address that can only be the pod/NAT, never the robot.
-func local(host string, addrs map[string]bool) bool { return addrs[host] }
-
-func localAddrs() map[string]bool {
-	m := map[string]bool{}
+// podNets returns the subnets the pod itself sits on. The robot is never inside them: anything the
+// pod dials there on the robot port is the NAT address wire-pod recorded for it, which may be the
+// pod's current address, its gateway, or a PREVIOUS pod address left in wire-pod's file after the
+// container was recreated and got a new IP.
+func podNets() []*net.IPNet {
+	var nets []*net.IPNet
 	if as, err := net.InterfaceAddrs(); err == nil {
 		for _, a := range as {
 			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLoopback() {
-				m[ipn.IP.String()] = true
+				nets = append(nets, ipn)
 			}
 		}
 	}
-	if b, err := os.ReadFile("/proc/net/route"); err == nil {
-		for _, ln := range strings.Split(string(b), "\n")[1:] {
-			f := strings.Fields(ln)
-			if len(f) > 2 && f[1] == "00000000" && len(f[2]) == 8 {
-				var v [4]byte
-				if _, err := fmt.Sscanf(f[2], "%02x%02x%02x%02x", &v[0], &v[1], &v[2], &v[3]); err == nil {
-					m[fmt.Sprintf("%d.%d.%d.%d", v[3], v[2], v[1], v[0])] = true
-				}
-			}
-		}
-	}
-	return m
+	return nets
 }
 
-func redirect(target, robot, port string, addrs map[string]bool) string {
+func redirect(target, robot, port string, nets []*net.IPNet) string {
 	h, p, err := net.SplitHostPort(target)
-	if err != nil || robot == "" || p != port || !local(h, addrs) {
+	if err != nil || robot == "" || p != port || h == robot {
 		return target
 	}
-	return net.JoinHostPort(robot, p)
+	ip := net.ParseIP(h)
+	for _, n := range nets {
+		if ip != nil && n.Contains(ip) {
+			return net.JoinHostPort(robot, p)
+		}
+	}
+	return target
 }
 
 // dial connects to target, through the inherited egress proxy when the environment asks for one.
@@ -132,7 +127,7 @@ func main() {
 				return
 			}
 			c.SetReadDeadline(time.Time{})
-			target := redirect(req.Host, robot, port, localAddrs())
+			target := redirect(req.Host, robot, port, podNets())
 			if target != req.Host {
 				log.Printf("robotproxy: %s -> %s", req.Host, target)
 			}

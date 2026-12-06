@@ -7,10 +7,13 @@ import (
 )
 
 func TestRedirect(t *testing.T) {
-	addrs := map[string]bool{"10.89.0.220": true, "10.89.0.1": true}
+	_, n, _ := net.ParseCIDR("10.89.0.7/24")
+	addrs := []*net.IPNet{n}
 	cases := []struct{ in, want string }{
 		{"10.89.0.220:443", "192.168.1.50:443"},
 		{"10.89.0.1:443", "192.168.1.50:443"},
+		{"10.89.0.99:443", "192.168.1.50:443"}, // a previous pod address, same subnet
+		{"10.90.0.5:443", "10.90.0.5:443"},
 		{"10.89.0.220:8084", "10.89.0.220:8084"},
 		{"api.weather.com:443", "api.weather.com:443"},
 		{"192.168.1.50:443", "192.168.1.50:443"},
