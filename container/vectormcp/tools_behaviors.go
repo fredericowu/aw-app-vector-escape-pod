@@ -200,8 +200,9 @@ func behaviorTools() []Tool {
 					if _, err := a.sdk(ctx, "cloud_intent", args, "intent", b.Target); err != nil {
 						return nil, err
 					}
-					return jsonResult(map[string]any{"ok": true, "behavior": b.Name, "started": "intent " + b.Target,
-						"note": "started on the robot; it runs until it ends or stop_behavior. The robot ignores intents its firmware lacks."}), nil
+					// wire-pod answers "done" even when its RPC to the robot failed, so delivery is not confirmed.
+					return jsonResult(map[string]any{"ok": true, "behavior": b.Name, "sent": "intent " + b.Target, "delivery_confirmed": false,
+						"note": "wire-pod accepted the intent but does not report whether the robot received it; check get_status or the robot's reaction. It runs until it ends or stop_behavior. The robot ignores intents its firmware lacks."}), nil
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
 					if b.Risk != riskSafe || b.Kind == kindAction {
@@ -231,7 +232,8 @@ func behaviorTools() []Tool {
 						if err := c.checkStatus(b.Name, pr.Status); err != nil {
 							return nil, err
 						}
-						return jsonResult(map[string]any{"ok": true, "behavior": b.Name, "animation": an}), nil
+						done := pr.Result == vectorpb.BehaviorResults_BEHAVIOR_COMPLETE_STATE
+						return jsonResult(map[string]any{"ok": done, "behavior": b.Name, "animation": an, "result": pr.Result.String()}), nil
 					default:
 						res, ok, err := runAction(ctx, c, b)
 						if err != nil {
@@ -244,7 +246,11 @@ func behaviorTools() []Tool {
 		{"stop_behavior", "Stop whatever Vector is doing: zero the motors and take then release behavior control, which interrupts a running game, trick or explore and returns him to normal behavior. Use after blackjack, explore, dance or when anything looks risky. Example: {}.",
 			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					if _, err := c.StopAllMotors(ctx, &vectorpb.StopAllMotorsRequest{}); err != nil {
+					resp, err := c.StopAllMotors(ctx, &vectorpb.StopAllMotorsRequest{})
+					if err != nil {
+						return nil, err
+					}
+					if err := c.checkStatus("stop_behavior", resp.Status); err != nil {
 						return nil, err
 					}
 					return jsonResult(map[string]any{"ok": true, "stopped": true, "control": "released"}), nil

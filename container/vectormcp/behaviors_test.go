@@ -9,11 +9,15 @@ import (
 )
 
 func (f *fakeRobot) ListAnimations(context.Context, *vectorpb.ListAnimationsRequest) (*vectorpb.ListAnimationsResponse, error) {
-	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}}}, nil
+	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_sneeze_01"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}}}, nil
 }
 func (f *fakeRobot) PlayAnimation(_ context.Context, r *vectorpb.PlayAnimationRequest) (*vectorpb.PlayAnimationResponse, error) {
 	f.rec("anim:" + r.Animation.Name)
-	return &vectorpb.PlayAnimationResponse{}, nil
+	res := vectorpb.BehaviorResults_BEHAVIOR_COMPLETE_STATE
+	if strings.Contains(r.Animation.Name, "sneeze") {
+		res = vectorpb.BehaviorResults_BEHAVIOR_WONT_ACTIVATE_STATE
+	}
+	return &vectorpb.PlayAnimationResponse{Result: res}, nil
 }
 func (f *fakeRobot) PopAWheelie(context.Context, *vectorpb.PopAWheelieRequest) (*vectorpb.PopAWheelieResponse, error) {
 	f.rec("wheelie")
@@ -46,8 +50,8 @@ func TestDoBehaviorNeedsConfirmAndResolvesAlias(t *testing.T) {
 		t.Fatal("nothing may be sent without confirm")
 	}
 	r = e.call(t, "do_behavior", map[string]any{"name": "fist bump", "confirm": true})
-	if r.IsError || !contains(e.wp.paths(), "/api-sdk/cloud_intent") {
-		t.Fatalf("confirmed intent must go to wire-pod: %+v %v", r, e.wp.paths())
+	if r.IsError || !contains(e.wp.paths(), "/api-sdk/cloud_intent") || !strings.Contains(r.Content[0].Text, "delivery_confirmed") {
+		t.Fatalf("confirmed intent must go to wire-pod and say delivery is unconfirmed: %+v %v", r, e.wp.paths())
 	}
 	r = e.call(t, "do_behavior", map[string]any{"name": "blackjack"})
 	if r.IsError {
@@ -76,9 +80,13 @@ func TestDoBehaviorAnimationAndActions(t *testing.T) {
 
 func TestDoBehaviorMissingAnimationAndSafetyGate(t *testing.T) {
 	e := newEnv(t, true)
-	r := e.call(t, "do_behavior", map[string]any{"name": "sneeze"})
+	r := e.call(t, "do_behavior", map[string]any{"name": "pounce", "confirm": true})
 	if !r.IsError || !strings.Contains(r.Content[0].Text, "no animation matching") {
 		t.Fatalf("missing animation must say so: %+v", r)
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "sneeze"})
+	if r.IsError || strings.Contains(r.Content[0].Text, `"ok":true`) || strings.Contains(r.Content[0].Text, `"ok": true`) || !strings.Contains(r.Content[0].Text, "WONT_ACTIVATE") {
+		t.Fatalf("an animation the robot would not activate must not report ok: %+v", r)
 	}
 	e.robot.status = uint32(vectorpb.RobotStatus_ROBOT_STATUS_CLIFF_DETECTED)
 	r = e.call(t, "do_behavior", map[string]any{"name": "wheelie", "confirm": true})
@@ -104,6 +112,15 @@ func TestResolveAnimPrefersFragmentOrder(t *testing.T) {
 	}
 	if _, ok := resolveAnim([]string{"a"}, []string{"zzz"}); ok {
 		t.Fatal("no match must be false")
+	}
+}
+
+func TestStopBehaviorRejectedStatusIsAnError(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.stopForbidden = true
+	r := e.call(t, "stop_behavior", nil)
+	if !r.IsError {
+		t.Fatalf("a FORBIDDEN stop must not report stopped: %+v", r)
 	}
 }
 
