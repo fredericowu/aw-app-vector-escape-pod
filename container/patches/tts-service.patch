@@ -1,0 +1,60 @@
+diff --git a/pkg/wirepod/ttr/kgsim_cmds.go b/pkg/wirepod/ttr/kgsim_cmds.go
+index ec42622..67fe6e7 100644
+--- a/pkg/wirepod/ttr/kgsim_cmds.go
++++ b/pkg/wirepod/ttr/kgsim_cmds.go
+@@ -287,9 +287,13 @@ func DoSayText(input string, robot *vector.Vector) error {
+ 	// just before vector speaks
+ 	removeSpecialCharacters(input)
+ 
+-	if (vars.Config().STT.Language != "en-US" && vars.Config().Knowledge.Provider == "openai") || vars.Config().Knowledge.OpenAIVoiceWithEnglish {
++	if awSelectTTS(input, (vars.Config().STT.Language != "en-US" && vars.Config().Knowledge.Provider == "openai") || vars.Config().Knowledge.OpenAIVoiceWithEnglish) == awTTSOpenAI {
+ 		err := DoSayText_OpenAI(robot, input)
+-		return err
++		awTTSDone(awTTSOpenAI, err)
++		if err == nil || !awTTSActive() {
++			return err
++		}
++		// aw patch: never go silent. Fall through to the robot voice.
+ 	}
+ 	robot.Conn.SayText(
+ 		context.Background(),
+@@ -334,18 +338,28 @@ func DoSayText_OpenAI(robot *vector.Vector, input string) error {
+ 	// } else {
+ 	// 	openaiVoice = getOpenAIVoice(vars.Config().Knowledge.OpenAIPrompt)
+ 	// }
+-	oc := openai.NewClient(vars.Config().Knowledge.Key)
+-	resp, err := oc.CreateSpeech(context.Background(), openai.CreateSpeechRequest{
+-		Model:          openai.TTSModel1,
+-		Input:          input,
+-		Voice:          openaiVoice,
+-		ResponseFormat: openai.SpeechResponseFormatPcm,
+-	})
+-	if err != nil {
+-		logger.Println(err)
+-		return err
++	var speechBytes []byte
++	if awTTSActive() {
++		// aw patch: the OpenAI key is OPENAI_KEY (the Whisper key), never Knowledge.Key.
++		var err error
++		if speechBytes, err = awOpenAISpeech(input); err != nil {
++			return err
++		}
++		return awSpeakPCM(robot, speechBytes)
++	} else {
++		oc := openai.NewClient(vars.Config().Knowledge.Key)
++		resp, err := oc.CreateSpeech(context.Background(), openai.CreateSpeechRequest{
++			Model:          openai.TTSModel1,
++			Input:          input,
++			Voice:          openaiVoice,
++			ResponseFormat: openai.SpeechResponseFormatPcm,
++		})
++		if err != nil {
++			logger.Println(err)
++			return err
++		}
++		speechBytes, _ = io.ReadAll(resp)
+ 	}
+-	speechBytes, _ := io.ReadAll(resp)
+ 	vclient, err := robot.Conn.ExternalAudioStreamPlayback(context.Background())
+ 	if err != nil {
+ 		return err

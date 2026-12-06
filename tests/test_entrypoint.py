@@ -285,3 +285,17 @@ def test_switching_back_to_vosk_restores_the_vosk_binary(tmp_path):
                WIREPOD_STT_SERVICE="vosk", AW_CHIPPER_VOSK=str(vosk), AW_CHIPPER_WHISPER=str(whisper))
     subprocess.run(["bash", str(SCRIPT), "true"], env=env, capture_output=True, text=True, timeout=20)
     assert live.resolve() == vosk.resolve()
+
+
+def test_tts_openai_with_the_vosk_build_warns_that_it_is_inert(tmp_path):
+    r, _, _, _ = stt_env(tmp_path, WIREPOD_STT_SERVICE="vosk", AW_TTS_SERVICE="auto", OPENAI_KEY="sk-secret-123")
+    assert r.returncode == 0 and "WARNING tts_service=auto needs stt_service=whisper" in r.stderr
+    assert "sk-secret-123" not in r.stdout + r.stderr
+
+
+def test_tts_vector_or_unset_is_silent_on_the_vosk_build(tmp_path):
+    for tts in ("vector", ""):
+        sub = tmp_path / ("run-" + (tts or "unset"))
+        sub.mkdir()
+        r, _, _, _ = stt_env(sub, WIREPOD_STT_SERVICE="vosk", AW_TTS_SERVICE=tts)
+        assert "tts_service" not in r.stderr

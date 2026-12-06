@@ -251,7 +251,7 @@ func adminTools() []Tool {
 				// only when it matches, so send just the requested fields.
 				return post(ctx, a, "/api/set_kg_api", patch)
 			}},
-		{"wirepod_get_stt", "Speech-to-text service and language, whether an OpenAI key is configured (never the key), and for the whisper service the last STT error and success counters. Example: {}.",
+		{"wirepod_get_stt", "Speech-to-text service and language, whether an OpenAI key is configured (never the key), for the whisper service the last STT error and success counters, and the spoken-reply (TTS) mode, voice and last engine/error. Example: {}.",
 			schema(false, nil, nil),
 			func(ctx context.Context, a *App, _ Args) (*Result, error) {
 				b, err := a.wp(ctx, http.MethodGet, "/api/get_stt_info", nil, nil)
@@ -269,6 +269,19 @@ func adminTools() []Tool {
 						out["whisper_status"] = st
 					}
 				}
+				// Spoken replies: configured mode and voice, and what the pod last used (never the key).
+				tts := map[string]any{
+					"service":               firstNonEmpty(os.Getenv("AW_TTS_SERVICE"), "unset (wire-pod default)"),
+					"voice":                 firstNonEmpty(os.Getenv("AW_TTS_VOICE"), "nova"),
+					"openai_key_configured": os.Getenv("OPENAI_KEY") != "",
+				}
+				if tb, err := os.ReadFile(a.statePath("tts-status.json")); err == nil {
+					var st any
+					if json.Unmarshal(tb, &st) == nil {
+						tts["status"] = st
+					}
+				}
+				out["tts"] = tts
 				return jsonResult(out), nil
 			}},
 		{"wirepod_set_stt", "Switch the speech-recognition language (vosk downloads the model when missing, poll the reported status; with the whisper service it only sets the language hint sent to OpenAI). The service itself is the app's stt_service setting. Example: {\"language\":\"pt-BR\"}.",
@@ -412,4 +425,12 @@ func destructiveTools() []Tool {
 				return jsonResult(map[string]any{"ok": true, "wirepod": strings.TrimSpace(string(b))}), nil
 			}},
 	}
+}
+
+// firstNonEmpty returns v, or def when v is blank.
+func firstNonEmpty(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
 }

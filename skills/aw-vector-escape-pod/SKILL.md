@@ -47,3 +47,4 @@ The platform cannot contribute a host service, so install it through the remote 
 - Web Bluetooth button missing: use Chrome or Edge over HTTPS (the workspace window is HTTPS).
 
 Never hardcode an IP, SSID or robot serial in the app or this skill: they are per installation.
+- Portuguese (or any non-English) replies sound garbled or unintelligible: Vector's built-in voice is English only. Check `wirepod_get_stt` -> `tts`: `tts_service` must be `auto` (default) or `openai`, `openai_api_key` set, and `stt_service` = `whisper` (the vosk build is not patched). A `[tts] ERROR ... status=401` in the pod log means the OpenAI key is bad; the robot voice is used meanwhile.
