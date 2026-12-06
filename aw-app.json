@@ -369,7 +369,36 @@
             "get_status",
             "get_location",
             "get_settings",
+            "set_location",
+            "robot_connection_test",
+            "take_photo",
+            "get_photo",
+            "list_photos",
             "load_skill"
+          ]
+        },
+        "vector-remote": {
+          "upstreams": [
+            "vector"
+          ],
+          "tools_allow": [
+            "list_behaviors",
+            "do_behavior",
+            "stop_behavior",
+            "cube_control",
+            "list_animations",
+            "play_animation",
+            "play_animation_trigger",
+            "set_eye_color",
+            "get_status",
+            "get_location",
+            "set_location",
+            "get_settings",
+            "robot_connection_test",
+            "list_robots",
+            "take_photo",
+            "get_photo",
+            "list_photos"
           ]
         }
       }

@@ -48,3 +48,35 @@ The platform cannot contribute a host service, so install it through the remote 
 
 Never hardcode an IP, SSID or robot serial in the app or this skill: they are per installation.
 - Portuguese (or any non-English) replies sound garbled or unintelligible: Vector's built-in voice is English only. Check `wirepod_get_stt` -> `tts`: `tts_service` must be `auto` (default) or `openai`, `openai_api_key` set, and `stt_service` = `whisper` (the vosk build is not patched). A `[tts] ERROR ... status=401` in the pod log means the OpenAI key is bad; the robot voice is used meanwhile.
+
+## Robot lives in another workspace (federation, runbook)
+
+The robot, wire-pod and the vectormcp sidecar can run on a different workspace than the `vector` agent (today: the robot on the fredericowu Mac, the agent on `aw`). The aw copy of this app is then an empty pod and its local `vector` tools fail with "no robot paired with this pod". Pull federation over the gateway, no new sidecar:
+
+1. **Mac (robot side)**: the app contributes the scoped gateway profile `vector-remote` (17 tools: behaviors, animations, eye colour, status, location, settings, `robot_connection_test`, `list_robots`, photos; no drive_*, say_*, wirepod_*). Until the Mac runs this version, hand-author it: read `/app/config/gateway.json` in the Mac `aw-app-mcp-gateway` container, add `configs["vector-remote"] = {upstreams: ["vector"], tools_allow: [...]}` and `PUT http://127.0.0.1:9200/admin/configs` with the whole `configs` object. Check `POST /mcp/vector-remote` `tools/list` returns exactly those tools.
+2. **aw (agent side)**: register one external upstream. `PUT http://aw-app-mcp-gateway:9200/admin/external-upstreams/vector-remote` (bearer = aw gateway token) with `{"spec": {"type": "http", "url": "<Mac public gateway URL>/mcp/vector-remote", "headers": {"Authorization": "Bearer ${secret:vector-remote-token}"}}, "secrets": {"vector-remote-token": "<Mac gateway token>"}}`. Expect `status: running`, `tools: 17`. Keep the Mac token in a shell variable, never print it.
+3. **aw profile override**: PUT `/admin/configs` with the hand-authored `configs` read from aw `gateway.json` ON DISK (never GET-edit-PUT: the GET merges app-scanned profiles and would freeze them as hand overrides), adding `vector-voice = {upstreams: [vector-remote, weather, kb], tools_allow: <this manifest's vector-voice list>}`. Tool names stay bare, so the agent and its prompt are unchanged. Public names in the aw root pool are `aw__vector_remote__<tool>`.
+4. Check: aw `/mcp/vector-voice` `tools/list`, then `get_location` and `robot_connection_test` through it. A new tool is invisible to the session that created it: test with curl and a fresh agent run.
+
+Rollback: DELETE `/admin/external-upstreams/vector-remote` on aw, PUT aw configs without `vector-voice`, PUT Mac configs without `vector-remote`. If the Mac sleeps or its gateway token changes the upstream parks and the tools fail (`aw-workspace-cli doctor` shows it). Calls cross the public edge (about 30 s cut): long blocking behaviors can fail in transit while the robot still acts.
+
+### Photos: getting the bytes into a file
+
+`take_photo` and `get_photo` return an MCP `image` content block (base64 JPEG in `data`, plus a text block with `bytes`/`saved`); the `saved` path is on the robot's pod (Mac), not reachable from aw. The image block is the only copy that crosses the gateway, so a chat agent saves it from Bash and sends the file with `[[ATTACH: path]]`:
+
+```bash
+python3 - <<'PY'
+import json, base64, time, urllib.request
+tok = json.load(open('/opt/aw-workspace/.aw-workspace/data/mcp-gateway/gateway.json'))['token']
+out = '/opt/aw-workspace/.tmp/vector/photo-%d.jpg' % time.time()
+req = urllib.request.Request('http://aw-app-mcp-gateway:9200/mcp/vector-voice',
+  data=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"take_photo","arguments":{}}}).encode(),
+  headers={"Authorization":"Bearer "+tok,"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
+for c in json.load(urllib.request.urlopen(req, timeout=120))["result"]["content"]:
+    if c["type"] == "image": open(out,"wb").write(base64.b64decode(c["data"])); print(out)
+PY
+```
+
+Use `get_photo` with `{"id": N}` for a stored photo. Then reply with `[[ATTACH: <printed path>]]`. Create `/opt/aw-workspace/.tmp/vector/` first if missing.
+
+Gotchas measured on the real robot: when Vector sleeps on the charger (`calm_power_mode: true`), `take_photo` fails after ~90 s with `DeadlineExceeded` and `do_behavior` fails with `ListAnimations request timed out`. Wake it with any behavior (retry `do_behavior happy`; the first try may time out), then `take_photo` answers in about 2 s. The call outlives the edge cut, so on a sleeping robot wake it first.

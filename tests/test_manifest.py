@@ -179,3 +179,28 @@ def test_dockerfile_applies_the_tts_patch_and_runs_its_tests():
     assert "tts-service.patch" in df and "aw_tts.go" in df and "./pkg/wirepod/ttr/" in df
     patch = (ROOT / "container" / "patches" / "tts-service.patch").read_text()
     assert "awOpenAISpeech" in patch and "awTTSDone" in patch
+
+
+def test_vector_remote_profile_is_a_narrow_robot_belt_and_voice_profile_can_set_location_and_take_photos():
+    profs = M["contributes"]["mcp"]["profiles"]
+    remote = profs["vector-remote"]
+    assert remote["upstreams"] == ["vector"]
+    provides = set(M["contributes"]["mcp"]["provides"])
+    assert set(remote["tools_allow"]) <= provides and len(remote["tools_allow"]) == len(set(remote["tools_allow"]))
+    # the voice belt only: no driving, speaking or wire-pod admin crosses the federation boundary
+    banned = [t for t in remote["tools_allow"] if t.startswith(("drive_", "say_", "wirepod_", "turn_"))]
+    assert banned == []
+    for t in ("do_behavior", "get_location", "set_location", "robot_connection_test", "take_photo", "get_photo", "list_photos"):
+        assert t in remote["tools_allow"], t
+    voice = profs["vector-voice"]["tools_allow"]
+    for t in ("set_location", "take_photo", "get_photo", "list_photos"):
+        assert t in voice, t
+    # every robot tool the voice profile allows is reachable through the remote profile
+    robot = set(voice) - {"get_current_weather", "get_weather_forecast", "load_skill"}
+    assert robot <= set(remote["tools_allow"])
+
+
+def test_skill_documents_the_federation_runbook_and_the_photo_recipe():
+    skill = (ROOT / "skills" / "aw-vector-escape-pod" / "SKILL.md").read_text()
+    for needle in ("vector-remote", "external-upstreams", "[[ATTACH:", "image"):
+        assert needle in skill, needle

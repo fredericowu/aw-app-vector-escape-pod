@@ -113,6 +113,10 @@ Weather and LLM keys are passed as tool arguments by the calling agent (the pod 
 store); they are masked in tool output and never logged, but they do appear in the caller's transcript.
 Examples use `192.168.1.50`; nothing installation-specific is committed.
 
+## Robot in another workspace
+
+The robot can live on a different workspace than the agent that talks to it. The app contributes the scoped gateway profile `vector-remote` (17 tools: behaviors, animations, eye colour, status, location, settings, connection test, photos) so the robot's workspace can publish just that belt. The agent's workspace registers it as an external `http` upstream and points its `vector-voice` profile at it. The full runbook, rollback and the photo recipe are in `skills/aw-vector-escape-pod/SKILL.md`.
+
 ## Why there is an announcer
 
 A Vector finds its server by the mDNS name **`escapepod.local`**. If the robot cannot resolve it, it
