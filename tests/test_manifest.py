@@ -29,7 +29,7 @@ def test_state_survives_recreation():
 def test_host_announces_by_default_and_pairing_is_browser_side():
     env = M["runtime"]["env"]
     assert env["WIREPOD_USE_INBUILT_BLE"] == "false"
-    assert "${config.disable_mdns|true}" == env["DISABLE_MDNS"]
+    assert "${config.disable_mdns}" == env["DISABLE_MDNS"]
     # the upstream entrypoint only honours the WIREPOD_-prefixed names (it writes them into source.sh)
     assert env["WIREPOD_STT_SERVICE"] == "vosk" and "WIREPOD_STT_LANGUAGE" in env
     assert "STT_LANGUAGE" not in env and "STT_SERVICE" not in env
@@ -60,3 +60,15 @@ def test_release_build_is_multi_arch_and_the_image_owner_matches():
     assert 'echo "platforms=linux/amd64,linux/arm64"' in build
     assert "cancel-in-progress: false" in build
     assert "aw-app-vector-escape-pod" in build and "github.repository_owner" in build
+
+
+def test_env_placeholders_use_the_core_grammar_and_have_schema_defaults():
+    """The core only resolves whole-value `${config.<key>}`; `${config.x|literal}` is passed to
+    the container verbatim (a literal default is not a source). Defaults come from config_schema."""
+    props = M["config_schema"]["properties"]
+    for name, value in M["runtime"]["env"].items():
+        if "${" not in value:
+            continue
+        m = re.fullmatch(r"\$\{config\.(\w+)\}", value)
+        assert m, f"{name}={value!r} is not a plain ${{config.<key>}} placeholder"
+        assert "default" in props[m.group(1)], f"{m.group(1)} needs a schema default"
