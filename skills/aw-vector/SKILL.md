@@ -93,8 +93,10 @@ act on the one paired robot unless several are paired; then pass `serial` (see S
   confirmation (the exact phrase or the serial) and you must have the user's explicit instruction for each:
   `wirepod_restart` (downtime), `wirepod_delete_bot` (unpairs and deletes the session cert, robot must be re-paired from
   the browser), `wirepod_regenerate_certs` (breaks every paired robot). Never call them to "try things out".
-- Robot selection: with one paired robot every tool targets it. With several paired, a robot tool without `serial`
-  fails with `several robots are paired (...); pass serial`: take the serial from `list_robots` and pass `serial`.
+- Robot selection: with one paired robot every tool targets it. With several paired, use `list_robots` to identify the
+  intended robot and pass its `serial` to robot tools (without it they fail with `several robots are paired (...); pass
+  serial`). Check the `effective_ip` values first: if several robots share one effective IP because `robot_ip` is
+  configured, stop and tell the user that override supports one robot per pod.
 - Never print or store weather/LLM keys; they are masked in tool output.
 - `trigger_wake_word` only works on dev/OSKR robots.
 
