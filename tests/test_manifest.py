@@ -158,4 +158,6 @@ def test_whisper_stt_config_is_wired_and_the_key_is_secret():
     assert props["kg_intentgraph"]["default"] == "true"
     env = m["runtime"]["env"]
     assert env["OPENAI_KEY"] == "${config.openai_api_key}"
+    assert env["AW_WHISPER_LANGUAGE_MODE"] == "${config.whisper_language_mode}"
+    assert props["whisper_language_mode"]["default"] == "auto"
     assert env["AW_KG_INTENTGRAPH"] == "${config.kg_intentgraph}"

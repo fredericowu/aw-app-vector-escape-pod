@@ -16,9 +16,15 @@
  
  	"github.com/go-audio/audio"
  	"github.com/go-audio/wav"
-@@ -26,12 +30,90 @@
+@@ -25,13 +29,96 @@
+ }
  
  func Init() error {
++	if b, err := os.ReadFile(statusPath()); err == nil {
++		statusMu.Lock()
++		json.Unmarshal(b, &state)
++		statusMu.Unlock()
++	}
  	if os.Getenv("OPENAI_KEY") == "" {
 -		logger.Println("This is an early implementation of the Whisper API which has not been implemented into the web interface. You must set the OPENAI_KEY env var.")
 -		//os.Exit(1)
@@ -109,13 +115,17 @@
  func pcm2wav(in io.Reader) []byte {
  
  	// Output file.
-@@ -99,56 +181,79 @@
+@@ -99,56 +186,83 @@
  	return sb.String()
  }
  
 -func makeOpenAIReq(in []byte) string {
+-	url := "https://api.openai.com/v1/audio/transcriptions"
 +func makeOpenAIReq(in []byte) (string, error) {
- 	url := "https://api.openai.com/v1/audio/transcriptions"
++	url := os.Getenv("AW_WHISPER_URL")
++	if url == "" {
++		url = "https://api.openai.com/v1/audio/transcriptions"
++	}
 +	started := time.Now()
 +	lang := strings.Split(vars.Config().STT.Language, "-")[0]
 +
@@ -126,10 +136,13 @@
  	buf := new(bytes.Buffer)
  	w := multipart.NewWriter(buf)
  	w.WriteField("model", "whisper-1")
- 	// Without an explicit language whisper-1 guesses per utterance and gets short
- 	// commands wrong, sometimes returning English for German speech.
+-	// Without an explicit language whisper-1 guesses per utterance and gets short
+-	// commands wrong, sometimes returning English for German speech.
 -	if lang := strings.Split(vars.Config().STT.Language, "-")[0]; lang != "" {
-+	if lang != "" {
++	// AW_WHISPER_LANGUAGE_MODE=auto (default) omits the language field so every utterance is detected on its
++	// own (a pod used in English and Portuguese). "pinned" declares the saved wire-pod language, which helps
++	// short commands in one language.
++	if lang != "" && os.Getenv("AW_WHISPER_LANGUAGE_MODE") == "pinned" {
  		w.WriteField("language", lang)
  	}
  	if vp := buildVocabPrompt(); vp != "" {
@@ -207,7 +220,7 @@
  		}
  		// has to be split into 320 []byte chunks for VAD
  		speechIsDone, _ = req.DetectEndOfSpeech()
-@@ -161,7 +266,16 @@
+@@ -161,7 +275,16 @@
  	pcmBufTo.Write(req.DecodedMicData)
  	pcmBuf := pcm2wav(pcmBufTo.BytesReader())
  
@@ -236,3 +249,33 @@
  		if !isValidLanguage(request.Language, localization.ValidVoskModels) {
  			http.Error(w, "language not valid", http.StatusBadRequest)
  			return
+--- a/webroot/js/initial.js
++++ b/webroot/js/initial.js
+@@ -5,14 +5,14 @@
+       const sectionLanguage = document.getElementById("section-language");
+       const languageSelection = document.getElementById("languageSelection");
+ 
+-      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp") {
++      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp" && parsed.provider !== "whisper") {
+         console.log("stt not vosk/whisper");
+         sectionLanguage.style.display = "none";
+         languageSelection.value = "en-US";
+       } else {
+         sectionLanguage.style.display = "block";
+         console.log(parsed.language);
+-        languageSelection.value = "en-US";
++        languageSelection.value = (parsed.provider === "whisper" && parsed.language) ? parsed.language : "en-US";
+       }
+     });
+ }
+--- a/webroot/js/main.js
++++ b/webroot/js/main.js
+@@ -586,7 +586,7 @@
+   fetch("/api/get_stt_info")
+     .then((response) => response.json())
+     .then((parsed) => {
+-      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp") {
++      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp" && parsed.provider !== "whisper") {
+         displayError("languageStatus", `To set the STT language, the provider must be Vosk or Whisper. The current one is '${parsed.sttProvider}'.`);
+         getE("languageSelectionDiv").style.display = "none";
+       } else {

@@ -35,7 +35,9 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends libopus-dev pkg-config && rm -rf /var/lib/apt/lists/*
 COPY --from=wirepod /opt/wire-pod/chipper/ /src/
 COPY patches/whisper-stt.patch /tmp/whisper-stt.patch
+COPY patches/whisper_aw_test.go /src/pkg/wirepod/stt/whisper/whisper_aw_test.go
 RUN git apply /tmp/whisper-stt.patch \
+    && CGO_ENABLED=1 go test -tags nolibopusfile ./pkg/wirepod/stt/whisper/ \
     && CGO_ENABLED=1 go build -tags nolibopusfile -trimpath -ldflags="-s -w" -o /chipper-whisper ./cmd/experimental/whisper
 
 FROM wirepod
