@@ -13,6 +13,7 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -24,10 +25,11 @@ import (
 	"time"
 )
 
-// local reports whether host is an address that can only be the pod/NAT, never the robot.
-func local(host string, addrs map[string]bool) bool { return addrs[host] }
-
-func localAddrs() map[string]bool {
+// podAddrs returns the addresses that can only be the pod/NAT, never the robot: the pod's own
+// addresses, its default gateway, and every robot address wire-pod has recorded in its bot file
+// (botInfo). The last one covers a PREVIOUS pod address left in that file after the container was
+// recreated and got a new IP. Nothing else in the pod's subnet is touched.
+func podAddrs(botInfo string) map[string]bool {
 	m := map[string]bool{}
 	if as, err := net.InterfaceAddrs(); err == nil {
 		for _, a := range as {
@@ -47,12 +49,26 @@ func localAddrs() map[string]bool {
 			}
 		}
 	}
+	if b, err := os.ReadFile(botInfo); err == nil {
+		var info struct {
+			Robots []struct {
+				IP string `json:"ip_address"`
+			} `json:"robots"`
+		}
+		if json.Unmarshal(b, &info) == nil {
+			for _, r := range info.Robots {
+				if r.IP != "" {
+					m[r.IP] = true
+				}
+			}
+		}
+	}
 	return m
 }
 
 func redirect(target, robot, port string, addrs map[string]bool) string {
 	h, p, err := net.SplitHostPort(target)
-	if err != nil || robot == "" || p != port || !local(h, addrs) {
+	if err != nil || robot == "" || p != port || h == robot || !addrs[h] {
 		return target
 	}
 	return net.JoinHostPort(robot, p)
@@ -112,6 +128,7 @@ func main() {
 	if port == "" {
 		port = "443"
 	}
+	botInfo := os.Getenv("ROBOTPROXY_BOTINFO")
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		log.Fatal(err)
@@ -132,7 +149,7 @@ func main() {
 				return
 			}
 			c.SetReadDeadline(time.Time{})
-			target := redirect(req.Host, robot, port, localAddrs())
+			target := redirect(req.Host, robot, port, podAddrs(botInfo))
 			if target != req.Host {
 				log.Printf("robotproxy: %s -> %s", req.Host, target)
 			}
