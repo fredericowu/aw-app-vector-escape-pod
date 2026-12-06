@@ -69,7 +69,8 @@
   },
   "permissions": [
     "containers:manage",
-    "fs:workspace-data"
+    "fs:workspace-data",
+    "agents:contribute"
   ],
   "contributes": {
     "windows": [
