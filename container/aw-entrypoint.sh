@@ -76,7 +76,7 @@ if [ -n "${ROBOT_IP}" ]; then
         # Started BEFORE the proxy variables are exported below, so the helper inherits the pod's
         # own HTTPS_PROXY/NO_PROXY (if any) and keeps honouring them for every non-robot dial.
         ( while :; do
-            ROBOTPROXY_LISTEN="${PROXY_ADDR}" ROBOTPROXY_ROBOT_IP="${ROBOT_IP}" "${PROXY_BIN}" || true
+            ROBOTPROXY_BOTINFO="${DATA_ROOT}/chipper/jdocs/botSdkInfo.json" ROBOTPROXY_LISTEN="${PROXY_ADDR}" ROBOTPROXY_ROBOT_IP="${ROBOT_IP}" "${PROXY_BIN}" || true
             sleep 1
           done ) &
         proxy_loop=$!

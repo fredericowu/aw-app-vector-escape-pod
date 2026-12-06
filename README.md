@@ -101,7 +101,7 @@ pod itself and fail with `unknown service Anki.Vector.external_interface.Externa
 
 Set **Robot LAN address** (`robot_ip`) to the robot's real IPv4 (reserve it in your router). The
 entrypoint then starts `robotproxy`, a ~100 line static helper, and points wire-pod's HTTPS client at
-it; dials into the pod's own subnet on 443 (its address, gateway, or a stale former address) are redirected to the robot, every other
+it; dials on 443 to the pod's own address, its gateway or an address wire-pod has stored for a robot (including a stale former pod address) are redirected to the robot, every other
 connection passes through. Pairing, certificates and wire-pod's stored robot data are untouched, and
 the pod log shows each redirect (`robotproxy: 10.x.x.x:443 -> <robot ip>:443`). Limits: one robot per
 pod, and wire-pod's own file still lists the NAT address (that is what the proxy compensates for).

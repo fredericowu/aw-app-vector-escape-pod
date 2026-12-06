@@ -3,17 +3,16 @@ package main
 import (
 	"bufio"
 	"net"
+	"os"
 	"testing"
 )
 
 func TestRedirect(t *testing.T) {
-	_, n, _ := net.ParseCIDR("10.89.0.7/24")
-	addrs := []*net.IPNet{n}
+	addrs := map[string]bool{"10.89.0.220": true, "10.89.0.1": true}
 	cases := []struct{ in, want string }{
 		{"10.89.0.220:443", "192.168.1.50:443"},
 		{"10.89.0.1:443", "192.168.1.50:443"},
-		{"10.89.0.99:443", "192.168.1.50:443"}, // a previous pod address, same subnet
-		{"10.90.0.5:443", "10.90.0.5:443"},
+		{"10.89.0.99:443", "10.89.0.99:443"}, // another service in the pod subnet is left alone
 		{"10.89.0.220:8084", "10.89.0.220:8084"},
 		{"api.weather.com:443", "api.weather.com:443"},
 		{"192.168.1.50:443", "192.168.1.50:443"},
@@ -50,5 +49,18 @@ func TestDialUsesInheritedEgressProxy(t *testing.T) {
 	c.Close()
 	if l := <-got; l != "CONNECT api.example.com:443 HTTP/1.1\r\n" {
 		t.Errorf("unexpected request line %q", l)
+	}
+}
+
+func TestPodAddrsIncludesStoredRobotAddresses(t *testing.T) {
+	f := t.TempDir() + "/botSdkInfo.json"
+	if err := os.WriteFile(f, []byte(`{"robots":[{"esn":"x","ip_address":"10.89.0.77"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if a := podAddrs(f); !a["10.89.0.77"] {
+		t.Errorf("stored robot address missing: %v", a)
+	}
+	if a := podAddrs(f + ".missing"); a["10.89.0.77"] {
+		t.Error("unexpected address without a bot file")
 	}
 }
