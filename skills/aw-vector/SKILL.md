@@ -15,7 +15,7 @@ show a camera frame, change a setting or administer the wire-pod that runs him. 
 ## Tool catalog (60 tools, v0.10.0)
 
 Names are bare; on the gateway they appear as `aw__vector__<name>` or `<workspace>__vector__<name>`. Robot tools
-act on the one paired robot. Args in `code` are required unless marked optional.
+act on the one paired robot unless several are paired; then pass `serial` (see Safety). Args in `code` are required unless marked optional.
 
 ### Status and pod health
 - `pod_health`: pod, not robot. wire-pod up, listeners 80/443/8084/8080, redirect proxy, robot IP, last contact. Call first on any failure.
@@ -93,7 +93,10 @@ act on the one paired robot. Args in `code` are required unless marked optional.
   confirmation (the exact phrase or the serial) and you must have the user's explicit instruction for each:
   `wirepod_restart` (downtime), `wirepod_delete_bot` (unpairs and deletes the session cert, robot must be re-paired from
   the browser), `wirepod_regenerate_certs` (breaks every paired robot). Never call them to "try things out".
-- One robot per pod: every tool acts on the single paired robot, there is no robot selector.
+- Robot selection: with one paired robot every tool targets it. With several paired, use `list_robots` to identify the
+  intended robot and pass its `serial` to robot tools (without it they fail with `several robots are paired (...); pass
+  serial`). Check the `effective_ip` values first: if several robots share one effective IP because `robot_ip` is
+  configured, stop and tell the user that override supports one robot per pod.
 - Never print or store weather/LLM keys; they are masked in tool output.
 - `trigger_wake_word` only works on dev/OSKR robots.
 
