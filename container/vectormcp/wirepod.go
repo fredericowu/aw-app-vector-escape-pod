@@ -54,6 +54,27 @@ func (a *App) wp(ctx context.Context, method, path string, form url.Values, json
 	return b, nil
 }
 
+const closingConn = "client connection is closing"
+
+func (a *App) connGen(esn string) int {
+	a.recMu.Lock()
+	defer a.recMu.Unlock()
+	return a.recGen[esn]
+}
+
+// recoverConn drops wire-pod's cached connection for a robot, once per stale generation: a caller that saw the
+// stale connection while another caller was already recovering it just retries on the fresh connection instead
+// of disconnecting that one again.
+func (a *App) recoverConn(ctx context.Context, esn string, seen int) {
+	a.recMu.Lock()
+	defer a.recMu.Unlock()
+	if a.recGen[esn] != seen {
+		return
+	}
+	a.wp(ctx, http.MethodPost, "/api-sdk/disconnect", url.Values{"serial": {esn}}, nil)
+	a.recGen[esn]++
+}
+
 func (a *App) sdk(ctx context.Context, path string, args Args, kv ...string) ([]byte, error) {
 	// wire-pod's Lookup only matches an explicit ESN, so resolve the default robot here.
 	r, err := a.pick(args.Str("serial"))
@@ -64,7 +85,29 @@ func (a *App) sdk(ctx context.Context, path string, args Args, kv ...string) ([]
 	for i := 0; i+1 < len(kv); i += 2 {
 		f.Set(kv[i], kv[i+1])
 	}
-	return a.wp(ctx, http.MethodPost, "/api-sdk/"+path, f, nil)
+	for attempt := 0; ; attempt++ {
+		gen := a.connGen(r.Esn)
+		b, err := a.wp(ctx, http.MethodPost, "/api-sdk/"+path, f, nil)
+		// wire-pod caches its robot connection. When the robot's recorded address changes (a pod
+		// recreation behind NAT) the cached connection is closed under it and every RPC answers
+		// "rpc error: ... client connection is closing", sometimes as a bare body without the
+		// "error:" prefix. Dropping the cached connection makes wire-pod redial; retry once.
+		// Only that exact error is retried: a deadline or other RPC error may mean the robot already
+		// applied a write, so it must never be replayed.
+		stale := (err != nil && strings.Contains(err.Error(), closingConn)) ||
+			(err == nil && strings.Contains(string(b), closingConn) && strings.HasPrefix(strings.TrimSpace(string(b)), "rpc error"))
+		if !stale {
+			return b, err
+		}
+		if attempt == 0 {
+			a.recoverConn(ctx, r.Esn, gen)
+			continue
+		}
+		if err == nil {
+			err = fmt.Errorf("wire-pod %s: %s", path, strings.TrimSpace(string(b)))
+		}
+		return nil, err
+	}
 }
 
 // settingsJdoc pulls the robot's settings through wire-pod. The handler also refreshes wire-pod's cached
