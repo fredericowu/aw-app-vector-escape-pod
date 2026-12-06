@@ -140,7 +140,7 @@ func (a *App) writeSettings(ctx context.Context, args Args, settings map[string]
 	if err := a.updateSettings(ctx, r, settings); err != nil {
 		return nil, err
 	}
-	jd, err := a.settingsJdoc(ctx, args)
+	jd, err := a.settingsJdoc(ctx, Args{"serial": r.Esn}) // the robot that was written, not "the default" again
 	if err != nil {
 		return nil, fmt.Errorf("settings were written but the wire-pod resync failed: %v", err)
 	}

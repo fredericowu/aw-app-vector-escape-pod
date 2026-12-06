@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -248,6 +249,27 @@ func (a *App) updateSettings(ctx context.Context, r Robot, settings map[string]a
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("robot %s refused the settings update: HTTP %d", r.Esn, resp.StatusCode)
+	}
+	// The robot can reject with HTTP 200 and the reason in the body (ERROR_UPDATE_IN_PROGRESS, FORBIDDEN...).
+	var out struct {
+		Code   any `json:"code"`
+		Status struct {
+			Code any `json:"code"`
+		} `json:"status"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) == nil {
+		for _, c := range []any{out.Code, out.Status.Code} {
+			switch v := c.(type) {
+			case string:
+				if v == "ERROR_UPDATE_IN_PROGRESS" || v == "FORBIDDEN" || v == "NOT_FOUND" {
+					return fmt.Errorf("robot %s refused the settings update: %s (retry in a moment)", r.Esn, v)
+				}
+			case float64:
+				if v == 1 && c == out.Code || v >= 100 {
+					return fmt.Errorf("robot %s refused the settings update: code %v", r.Esn, v)
+				}
+			}
+		}
 	}
 	return nil
 }

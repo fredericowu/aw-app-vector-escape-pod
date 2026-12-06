@@ -42,6 +42,7 @@ type fakeRobot struct {
 	updates  []string
 	updAuth  string
 	failUpd  bool
+	updBody  string // optional HTTP 200 body to answer instead of {}
 	onUpdate func(map[string]any)
 }
 
@@ -126,6 +127,10 @@ func (f *fakeRobot) update(rw http.ResponseWriter, r *http.Request) {
 	}
 	if f.onUpdate != nil {
 		f.onUpdate(b.Settings)
+	}
+	if f.updBody != "" {
+		rw.Write([]byte(f.updBody))
+		return
 	}
 	rw.Write([]byte("{}"))
 }
@@ -717,5 +722,24 @@ func TestSetSettingsSendsOneUpdateWithAllFields(t *testing.T) {
 	json.Unmarshal([]byte(e.robot.updates[0]), &got)
 	if got["master_volume"] != 3.0 || got["time_zone"] != "UTC" || got["clock_24_hour"] != true || got["button_wakeword"] != 1.0 || got["eye_color"] != 5.0 {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestRobotRejectionInA200BodyIsAnError(t *testing.T) {
+	for _, body := range []string{`{"status":{"code":"ERROR_UPDATE_IN_PROGRESS"}}`, `{"code":"ERROR_UPDATE_IN_PROGRESS"}`, `{"code":1}`} {
+		e := newEnv(t, true)
+		e.robot.updBody = body
+		r := e.call(t, "set_volume", map[string]any{"level": 1})
+		if !r.IsError || !strings.Contains(r.Content[0].Text, "refused") {
+			t.Errorf("%s must be reported as a refusal, got %+v", body, r)
+		}
+		if contains(e.wp.paths(), "/api-sdk/get_sdk_settings") {
+			t.Errorf("no resync after a refused write")
+		}
+	}
+	e := newEnv(t, true)
+	e.robot.updBody = `{"status":{"code":"OK"},"code":"SETTINGS_ACCEPTED"}`
+	if r := e.call(t, "set_volume", map[string]any{"level": 1}); r.IsError {
+		t.Fatalf("an accepted update must succeed: %s", r.Content[0].Text)
 	}
 }
