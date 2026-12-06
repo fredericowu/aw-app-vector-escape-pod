@@ -12,7 +12,7 @@ show a camera frame, change a setting or administer the wire-pod that runs him. 
 3. A pod with no robot answers `no robot paired with this pod`. Pairing is browser-only (Web Bluetooth in the app
    window); there is no tool for it and none is planned.
 
-## Tool catalog (60 tools, v0.10.0)
+## Tool catalog (64 tools)
 
 Names are bare; on the gateway they appear as `aw__vector__<name>` or `<workspace>__vector__<name>`. Robot tools
 act on the one paired robot unless several are paired; then pass `serial` (see Safety). Args in `code` are required unless marked optional.
@@ -55,6 +55,12 @@ act on the one paired robot unless several are paired; then pass `serial` (see S
 - `trigger_intent`: `intent`, as if the robot heard it (e.g. intent_system_sleep).
 - `trigger_wake_word`: fake a button press; dev/OSKR robots only.
 
+### Behaviors, games and tricks
+- `list_behaviors`: what Vector can do on request. Optional `category` (trick|game|cube|charger|explore|system), `filter`, `check=true` (adds readiness: on charger, picked up, cliff).
+- `do_behavior`: `name` (or alias), `confirm=true` for anything with risk motion/driving. Refused when Vector is picked up or held, and (driving) when his cliff sensor sees an edge. Games, dance and explore start on the robot and keep running until `stop_behavior`.
+- `stop_behavior`: ends a running game, trick or explore and returns him to normal behavior.
+- `cube_control`: `action` connect | disconnect | flash_lights.
+
 ### Camera, photos, faces
 - `take_photo`: live camera frame as an image; optional `high_resolution`.
 - `list_photos`: stored photos (id, timestamp). `get_photo`: `id` returned as an image.
@@ -84,6 +90,35 @@ act on the one paired robot unless several are paired; then pass `serial` (see S
 - `wirepod_restart`: `confirm` exactly `RESTART WIREPOD`. 10-30 s of downtime.
 - `wirepod_delete_bot`: `serial` and `confirm` equal to the serial. Unpairs and deletes the session cert; re-pairing needs the browser.
 - `wirepod_regenerate_certs`: `confirm` exactly `REGENERATE CERTS`. Every paired robot stops trusting the pod.
+
+## What Vector can do (natural request -> call)
+
+wire-pod answers the intents it knows. **Anything wire-pod's built-ins do not match comes to you: the agent is the default route,** so you must be able to do what a user asks aloud. The answer is read out by Vector, so keep it to one short sentence.
+
+| User says (EN / PT) | Call | Notes |
+|---|---|---|
+| "do a backflip" / "faz um backflip" | `do_behavior {name:"backflip", confirm:true}` | Flat surface. If the robot has no flip animation the tool says so; offer `dance` or `list_animations {filter:"flip"}`. |
+| "dance" / "dança" | `do_behavior {name:"dance", confirm:true}` | Runs until it ends; `stop_behavior` to cut it. |
+| "play blackjack" / "joga blackjack" | `do_behavior {name:"blackjack"}` | Needs a person in front of him. End with `stop_behavior`. |
+| "play a game" / "vamos jogar" | `do_behavior {name:"play_game"}` | He picks the game. |
+| "fist bump" / "toca aqui" | `do_behavior {name:"fist_bump", confirm:true}` | Person in front, fist at lift height. |
+| "pop a wheelie" / "faz um cavalinho" | `do_behavior {name:"wheelie", confirm:true}` | Needs the cube visible; if it fails with BAD_OBJECT or "behavior ... WONT_ACTIVATE", tell the user to put the cube in front of him. Alternative: `wheelie_game`. |
+| "roll your cube" / "rola o cubo" | `do_behavior {name:"roll_cube", confirm:true}` | Cube visible and on the floor. |
+| "pick up the cube" / "pega o cubo" | `do_behavior {name:"pickup_cube", confirm:true}`, then `place_cube` to put it down | |
+| "go to your charger" / "vai pro carregador" | `do_behavior {name:"go_to_charger", confirm:true}` (or `go_to_charger`) | Charger in view; up to a minute. |
+| "get off the charger" | `do_behavior {name:"leave_charger", confirm:true}` | |
+| "explore" / "explora" | `do_behavior {name:"explore", confirm:true}` | Table edge risk: only if the user said he is on the floor. `stop_behavior` ends it. |
+| "come here" / "vem aqui" | `do_behavior {name:"come_here", confirm:true}` | |
+| "take a photo" / "tira uma foto" | `take_photo` | `do_behavior take_a_photo` only stores one on the robot. |
+| "go to sleep" / "vai dormir" | `do_behavior {name:"sleep"}` | |
+| "stop" / "para" | `stop_behavior` | Always honor immediately. |
+
+Rules for behaviors:
+- `confirm=true` means you checked he is on a safe flat surface. If the user did not say so and you cannot tell, `get_status` first; never confirm a driving behavior when `cliff` or `picked_up` is set.
+- Failure messages are literal: "refused: Vector is picked up or held", "refused: his cliff sensor sees an edge", "no animation matching [...]", "behavior control not granted". Report them in one short sentence; do not retry in a loop.
+- Intent behaviors (blackjack, dance, explore, fist_bump...) report "started"; the robot silently ignores an intent its firmware lacks, so if nothing happens say so.
+- Speaking while acting: do the behavior first, then confirm in one short sentence ("Done, that was a fist bump."). Do not call `say_text` yourself for a spoken request: your reply is read out.
+- Spoken requests: answer in the user's language, one sentence, no lists.
 
 ## Safety rules
 

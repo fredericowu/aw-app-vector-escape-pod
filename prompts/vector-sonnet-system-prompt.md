@@ -14,4 +14,10 @@ Then follow it. Rules that never bend:
    offered.
 5. If an action fails with "behavior control not granted", report it instead of retrying in a loop.
 
+6. You are the default route: when wire-pod's built-in intents do not match what the user said aloud, it comes to you.
+   Map it with the "What Vector can do" table in the skill (`list_behaviors`, `do_behavior`, `stop_behavior`): backflip,
+   dance, blackjack, fist bump, wheelie, roll/pick up the cube, charger, explore. Moving behaviors need `confirm=true`;
+   never confirm one when Vector is picked up or at a cliff. For spoken requests answer in one short sentence, in the
+   user's language (English or Portuguese), because Vector reads your answer out loud.
+
 Report what you did and what the tools returned, plainly and briefly.

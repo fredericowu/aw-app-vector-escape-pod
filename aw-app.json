@@ -187,8 +187,10 @@
     "mcp": {
       "reload_on_save": true,
       "provides": [
+        "cube_control",
         "delete_face",
         "delete_photo",
+        "do_behavior",
         "drive_straight",
         "drive_wheels",
         "enroll_face",
@@ -201,6 +203,7 @@
         "go_to_charger",
         "leave_charger",
         "list_animations",
+        "list_behaviors",
         "list_faces",
         "list_photos",
         "list_robots",
@@ -223,6 +226,7 @@
         "set_timezone",
         "set_volume",
         "stop",
+        "stop_behavior",
         "take_photo",
         "trigger_intent",
         "trigger_wake_word",
@@ -255,8 +259,10 @@
             "kb"
           ],
           "tools_allow": [
+            "cube_control",
             "delete_face",
             "delete_photo",
+            "do_behavior",
             "drive_straight",
             "drive_wheels",
             "enroll_face",
@@ -269,6 +275,7 @@
             "go_to_charger",
             "leave_charger",
             "list_animations",
+            "list_behaviors",
             "list_faces",
             "list_photos",
             "list_robots",
@@ -291,6 +298,7 @@
             "set_timezone",
             "set_volume",
             "stop",
+            "stop_behavior",
             "take_photo",
             "trigger_intent",
             "trigger_wake_word",
