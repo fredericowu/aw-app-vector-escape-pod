@@ -351,7 +351,6 @@ func TestSayTextAcquiresAndReleasesControl(t *testing.T) {
 	if r.IsError {
 		t.Fatal(r.Content[0].Text)
 	}
-	time.Sleep(100 * time.Millisecond)
 	if len(e.robot.said) != 1 || e.robot.said[0] != "Hello" || !e.robot.has("control") {
 		t.Fatalf("robot saw %+v", e.robot.calls)
 	}
