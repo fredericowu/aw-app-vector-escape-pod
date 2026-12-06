@@ -104,6 +104,8 @@ mirror_back
 # would otherwise fall between two polls). SIGTERM/SIGINT are forwarded.
 "$@" &
 child=$!
+# 4. Answer through the workspace agent (no-op unless AW_KG_ENABLE=true).
+"${AW_KG_APPLY:-/usr/local/bin/aw-kg-apply.sh}" &
 ( while kill -0 "${child}" 2>/dev/null; do sleep "${INTERVAL}"; mirror_back || true; done ) >/dev/null 2>&1 &
 watcher=$!
 forward() { kill -"$1" "${child}" 2>/dev/null || true; }

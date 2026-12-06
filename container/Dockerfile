@@ -26,8 +26,8 @@ ADD --checksum=sha256:1214e5658f109a08de88898b7f982eff093e9451baceb2803826588120
     /opt/aw/vic-cloud
 
 COPY --from=robotproxy /robotproxy /opt/aw/robotproxy
-COPY aw-entrypoint.sh /usr/local/bin/aw-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh
+COPY aw-entrypoint.sh aw-kg-apply.sh /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh /usr/local/bin/aw-kg-apply.sh
 
 ENTRYPOINT ["/usr/local/bin/aw-entrypoint.sh", "/opt/wire-pod/docker/entrypoint.sh"]
 CMD ["/opt/wire-pod/chipper/start.sh"]
