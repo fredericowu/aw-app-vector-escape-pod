@@ -799,3 +799,27 @@ func TestGetSTTReportsKeyPresenceAndLastErrorButNeverTheKey(t *testing.T) {
 		t.Errorf("empty key must report false: %s", out)
 	}
 }
+
+func TestGetSTTReportsTTSModeVoiceAndLastEngineButNeverTheKey(t *testing.T) {
+	e := newEnv(t, false)
+	const secret = "sk-test-secret-value-1234"
+	t.Setenv("OPENAI_KEY", secret)
+	t.Setenv("AW_TTS_SERVICE", "auto")
+	t.Setenv("AW_TTS_VOICE", "")
+	os.MkdirAll(e.app.StateDir, 0o755)
+	os.WriteFile(filepath.Join(e.app.StateDir, "tts-status.json"), []byte(`{"last_engine":"vector","last_error":"openai tts: status=401","fallbacks":1}`), 0o600)
+	out := e.call(t, "wirepod_get_stt", map[string]any{}).Content[0].Text
+	for _, want := range []string{`"tts"`, `"service": "auto"`, `"voice": "nova"`, `"openai_key_configured": true`, "openai tts: status=401"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, secret) {
+		t.Fatal("the key leaked into wirepod_get_stt")
+	}
+	t.Setenv("AW_TTS_SERVICE", "")
+	os.Remove(filepath.Join(e.app.StateDir, "tts-status.json"))
+	if out := e.call(t, "wirepod_get_stt", map[string]any{}).Content[0].Text; !strings.Contains(out, "unset (wire-pod default)") {
+		t.Errorf("unset service must be reported as such: %s", out)
+	}
+}

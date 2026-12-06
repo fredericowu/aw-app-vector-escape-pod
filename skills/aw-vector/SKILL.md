@@ -79,7 +79,7 @@ act on the one paired robot unless several are paired; then pass `serial` (see S
 - `wirepod_set_weather`: `provider` (openweathermap.org, weatherapi.com, or empty to disable), optional `key`.
 - `wirepod_set_knowledge_graph`: `config` object with only the fields to change (provider, key, model, endpoint, ...).
 - `wirepod_set_stt`: `language` (en-US, pt-BR). With vosk it may download a model (poll the status); with the whisper service it only sets the language hint. The service and OpenAI key are app settings (`stt_service`, `openai_api_key`), not tool arguments.
-- `wirepod_get_stt`: service, language, `openai_key_configured`, and for whisper the last STT error and counters (never the key).
+- `wirepod_get_stt`: service, language, `openai_key_configured`, and for whisper the last STT error and counters (never the key). Its `tts` section shows how replies are spoken (`tts_service` vector|openai|auto, `tts_voice`), the last engine used and the last OpenAI TTS error. The robot voice is English only: if Portuguese replies sound garbled, `tts.service` must be `auto` or `openai` with a key configured.
 - `wirepod_add_intent`: `name`, `description`, `utterances[]`, `intent`. `wirepod_edit_intent`: `number` + fields to change.
 - `wirepod_remove_intent`: `number`, `confirm=true`.
 - `wirepod_clear_chats`: forget the LLM conversation history.

@@ -1,0 +1,283 @@
+package wirepod_ttr
+
+// aw patch: choose between Vector's built-in (English-only) voice and OpenAI TTS for every spoken reply.
+//
+//   AW_TTS_SERVICE  vector | openai | auto   (unset: wire-pod's stock behaviour is left untouched)
+//   AW_TTS_VOICE    alloy|onyx|fable|shimmer|nova|echo (default nova)
+//   OPENAI_KEY      the same key Whisper uses. Knowledge.Key is deliberately NOT used: here it is the
+//                   Agents Platform key, which api.openai.com rejects with 401.
+//
+// "auto" speaks with OpenAI when the reply is not English (a text heuristic: Whisper's detected language
+// never reaches this code path) and with the robot voice otherwise. Any OpenAI failure is logged with its
+// status (keys redacted), recorded in the TTS status file and answered with the robot voice, so Vector
+// never goes silent.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/kercre123/wire-pod/chipper/pkg/logger"
+)
+
+const (
+	awTTSVector = "vector"
+	awTTSOpenAI = "openai"
+	awTTSAuto   = "auto"
+
+	awTTSTimeout    = 30 * time.Second
+	awTTSMaxInput   = 4096
+	awTTSDefaultURL = "https://api.openai.com/v1/audio/speech"
+)
+
+var awVoices = map[string]bool{"alloy": true, "onyx": true, "fable": true, "shimmer": true, "nova": true, "echo": true}
+
+// awTTSActive is true when the app configured a TTS service; otherwise stock wire-pod logic applies.
+func awTTSActive() bool { return strings.TrimSpace(os.Getenv("AW_TTS_SERVICE")) != "" }
+
+func awTTSMode() string {
+	switch m := strings.ToLower(strings.TrimSpace(os.Getenv("AW_TTS_SERVICE"))); m {
+	case awTTSVector, awTTSOpenAI, awTTSAuto:
+		return m
+	}
+	return awTTSAuto
+}
+
+func awTTSVoice() string {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("AW_TTS_VOICE")))
+	if awVoices[v] {
+		return v
+	}
+	return "nova"
+}
+
+var awWord = regexp.MustCompile(`[\p{L}']+`)
+
+var awEnglishWords = toSet("the a an and or but is are was were be been am to of in on at for with from this that these those it its i you he she we they my your his her our their me him them what which who how why when where not no yes do does did have has had will would can could should please thanks thank hello hi okay ok there here very so if as by about just now one two three some any more most all than then also up down out over can't don't it's i'm you're that's let's")
+
+// Words that mark a reply as Portuguese, Spanish, French, German or Italian. Each language's list leaves
+// out tokens that are also common English words ("a", "me", "do", "on", "in", "no", "so").
+var awForeignWords = toSet("não nao você voce vocês é está estou estão tem têm uma um uns umas para com por que quê como mais muito muita obrigado obrigada olá ola oi bom boa dia tarde noite sim também então porque isso isto esse essa aqui agora hoje amanhã ontem fazer posso pode vou vai sou foi são seu sua meu minha dos das nos nas pelo pela ao aos os as " +
+	"el la los las un una es son está estoy hola gracias pero porque cómo qué muy también sí " +
+	"le les des est sont je tu nous vous bonjour merci très oui non pas pour avec " +
+	"der die das und ist nicht ich du wir ihr sie ein eine danke bitte ja nein mit auf " +
+	"il lo gli sono sei siamo ciao grazie molto anche per con")
+
+// Letters that English words do not use (café and naïve are the rare exceptions, so one such letter only
+// counts as one foreign word, never as a verdict on its own).
+const awForeignLetters = "ãõçñßüöäâêôàèìòùáéíóúïœ¿¡"
+
+func toSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
+}
+
+// awIsEnglish reports whether text reads as English. Text with no letters at all counts as English, since
+// there is nothing to translate and the robot voice can say it.
+func awIsEnglish(text string) bool {
+	en, foreign := 0, 0
+	for _, w := range awWord.FindAllString(strings.ToLower(text), -1) {
+		w = strings.Trim(w, "'")
+		switch {
+		case awEnglishWords[w]:
+			en++
+		case awForeignWords[w]:
+			foreign++
+		case strings.ContainsAny(w, awForeignLetters):
+			foreign++
+		}
+	}
+	if foreign == 0 && en == 0 {
+		// Nothing recognisable: only a non-Latin script (CJK, Cyrillic, Arabic...) is certainly not English.
+		for _, r := range text {
+			if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
+				return false
+			}
+		}
+	}
+	// A mixed reply (a Portuguese sentence with an English word, or the reverse) goes to the engine that can
+	// pronounce the foreign part: the robot voice mangles it, OpenAI handles English fine.
+	return foreign*2 <= en
+}
+
+// awChooseTTS picks the engine for one reply and says why (the reason is logged).
+func awChooseTTS(mode, text, key string) (engine, reason string) {
+	switch mode {
+	case awTTSVector:
+		return awTTSVector, "tts_service=vector"
+	case awTTSOpenAI:
+		if key == "" {
+			return awTTSVector, "tts_service=openai but openai_api_key is empty"
+		}
+		return awTTSOpenAI, "tts_service=openai"
+	}
+	if key == "" {
+		if awIsEnglish(text) {
+			return awTTSVector, "auto: english reply"
+		}
+		return awTTSVector, "auto: non-english reply but openai_api_key is empty"
+	}
+	if awIsEnglish(text) {
+		return awTTSVector, "auto: english reply"
+	}
+	return awTTSOpenAI, "auto: non-english reply"
+}
+
+// --- status ------------------------------------------------------------------------------------
+
+type awTTSStatus struct {
+	Mode        string `json:"mode"`
+	Voice       string `json:"voice"`
+	LastEngine  string `json:"last_engine"`
+	LastReason  string `json:"last_reason"`
+	LastAt      string `json:"last_at"`
+	LastError   string `json:"last_error"`
+	LastErrorAt string `json:"last_error_at"`
+	OpenAI      int    `json:"openai_ok"`
+	Fallbacks   int    `json:"fallbacks"`
+	Vector      int    `json:"vector"`
+}
+
+var (
+	awTTSMu    sync.Mutex
+	awTTSState awTTSStatus
+)
+
+func awTTSStatusPath() string {
+	if p := os.Getenv("AW_TTS_STATUS_FILE"); p != "" {
+		return p
+	}
+	return "/data/vectormcp/tts-status.json"
+}
+
+func awTTSSave() {
+	b, err := json.Marshal(awTTSState)
+	if err != nil {
+		return
+	}
+	tmp := awTTSStatusPath() + ".tmp"
+	if os.WriteFile(tmp, b, 0600) == nil {
+		os.Rename(tmp, awTTSStatusPath())
+	}
+}
+
+func awTTSRecord(engine, reason string, err error) {
+	awTTSMu.Lock()
+	defer awTTSMu.Unlock()
+	now := time.Now().UTC().Format(time.RFC3339)
+	awTTSState.Mode, awTTSState.Voice = awTTSMode(), awTTSVoice()
+	awTTSState.LastEngine, awTTSState.LastReason, awTTSState.LastAt = engine, reason, now
+	switch {
+	case err != nil:
+		awTTSState.LastError, awTTSState.LastErrorAt = err.Error(), now
+		awTTSState.Fallbacks++
+	case engine == awTTSOpenAI:
+		awTTSState.OpenAI++
+	default:
+		awTTSState.Vector++
+	}
+	awTTSSave()
+}
+
+// --- OpenAI --------------------------------------------------------------------------------------
+
+var awKeyLike = regexp.MustCompile(`sk-[A-Za-z0-9*_\-]{3,}`)
+
+// awRedact removes the configured key and anything shaped like an OpenAI key from text about to be
+// logged (OpenAI echoes a masked key in its 401 body).
+func awRedact(s string) string {
+	if k := os.Getenv("OPENAI_KEY"); k != "" {
+		s = strings.ReplaceAll(s, k, "[redacted]")
+	}
+	return awKeyLike.ReplaceAllString(s, "sk-[redacted]")
+}
+
+func awSnippet(b []byte) string {
+	s := strings.Join(strings.Fields(awRedact(string(b))), " ")
+	if len(s) > 200 {
+		s = s[:200] + "..."
+	}
+	return s
+}
+
+// awOpenAISpeech returns raw 24 kHz 16-bit PCM for input, spoken with the configured voice. Every error
+// carries the HTTP status and a redacted body snippet; none contains the key.
+func awOpenAISpeech(input string) ([]byte, error) {
+	key := os.Getenv("OPENAI_KEY")
+	if key == "" {
+		return nil, fmt.Errorf("openai tts: OPENAI_KEY is empty")
+	}
+	if len(input) > awTTSMaxInput {
+		return nil, fmt.Errorf("openai tts: reply is %d bytes, over the %d limit", len(input), awTTSMaxInput)
+	}
+	url := os.Getenv("AW_TTS_URL")
+	if url == "" {
+		url = awTTSDefaultURL
+	}
+	body, _ := json.Marshal(map[string]any{
+		"model": "tts-1", "input": input, "voice": awTTSVoice(), "response_format": "pcm",
+	})
+	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("openai tts: build request: %s", awRedact(err.Error()))
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := (&http.Client{Timeout: awTTSTimeout}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("openai tts: http request: %s", awRedact(err.Error()))
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("openai tts: status=%d read response: %s", resp.StatusCode, awRedact(err.Error()))
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("openai tts: status=%d detail=%s", resp.StatusCode, awSnippet(data))
+	}
+	if len(data) < 2 {
+		return nil, fmt.Errorf("openai tts: status=%d empty audio", resp.StatusCode)
+	}
+	return data, nil
+}
+
+// awSelectTTS decides the engine for input and logs the decision. legacy is wire-pod's own condition,
+// used unchanged when the app configured no tts_service.
+func awSelectTTS(input string, legacy bool) string {
+	if !awTTSActive() {
+		if legacy {
+			return awTTSOpenAI
+		}
+		return awTTSVector
+	}
+	engine, reason := awChooseTTS(awTTSMode(), input, os.Getenv("OPENAI_KEY"))
+	logger.Println(fmt.Sprintf("[tts] engine=%s voice=%s reason=%q", engine, awTTSVoice(), reason))
+	if engine == awTTSVector {
+		awTTSRecord(engine, reason, nil)
+	}
+	return engine
+}
+
+// awTTSDone logs and records the outcome of an OpenAI attempt; a non-nil err means the caller falls back.
+func awTTSDone(engine string, err error) {
+	if !awTTSActive() {
+		return
+	}
+	if err != nil {
+		logger.Println("[tts] ERROR " + awRedact(err.Error()) + "; falling back to the robot voice")
+		awTTSRecord(awTTSVector, "fallback after openai failure", err)
+		return
+	}
+	awTTSRecord(engine, "ok", nil)
+}

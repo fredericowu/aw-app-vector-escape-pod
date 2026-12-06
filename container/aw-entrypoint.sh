@@ -133,6 +133,9 @@ select_stt() {
         echo "aw-entrypoint: STT = OpenAI Whisper (audio is sent to OpenAI; key configured, value not logged)"
     elif [ -x "${vosk_bin}" ]; then
         ln -sfn "${vosk_bin}" "${live}"
+        case "${AW_TTS_SERVICE:-}" in
+            openai | auto) echo "aw-entrypoint: WARNING tts_service=${AW_TTS_SERVICE} needs stt_service=whisper (only that build carries OpenAI spoken replies); Vector keeps its robot voice" >&2 ;;
+        esac
     fi
 }
 select_stt
