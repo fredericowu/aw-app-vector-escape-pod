@@ -110,6 +110,7 @@ type fakeWirePod struct {
 	log      []string
 	settings map[string]any
 	failVol  bool
+	stale    bool // wire-pod's cached robot connection is closed until /api-sdk/disconnect
 }
 
 func (w *fakeWirePod) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -120,6 +121,15 @@ func (w *fakeWirePod) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	// like wire-pod's Lookup, SDK handlers only match an explicit, known ESN
 	if strings.HasPrefix(r.URL.Path, "/api-sdk/") && r.FormValue("serial") != "00e00000" && r.FormValue("serial") != "00e00001" {
 		rw.Write([]byte("error: robot " + r.FormValue("serial") + " not found in bot info"))
+		return
+	}
+	if r.URL.Path == "/api-sdk/disconnect" {
+		w.stale = false
+		rw.Write([]byte("done"))
+		return
+	}
+	if w.stale && r.URL.Path == "/api-sdk/get_sdk_settings" {
+		rw.Write([]byte("rpc error: code = Canceled desc = grpc: the client connection is closing"))
 		return
 	}
 	switch r.URL.Path {
@@ -576,5 +586,17 @@ func TestListRobotsReportsActivation(t *testing.T) {
 	e := newEnv(t, true)
 	if r := e.call(t, "list_robots", nil); !strings.Contains(r.Content[0].Text, `"activated": true`) {
 		t.Fatalf("%s", r.Content[0].Text)
+	}
+}
+
+func TestStaleWirePodConnectionIsDroppedAndRetried(t *testing.T) {
+	e := newEnv(t, true)
+	e.wp.stale = true
+	r := e.call(t, "get_settings", nil)
+	if r.IsError || !strings.Contains(r.Content[0].Text, "master_volume") {
+		t.Fatalf("a stale wire-pod connection must be disconnected and retried once: %+v", r)
+	}
+	if p := e.wp.paths(); len(p) != 3 || p[1] != "/api-sdk/disconnect" {
+		t.Fatalf("expected get, disconnect, get; got %v", p)
 	}
 }

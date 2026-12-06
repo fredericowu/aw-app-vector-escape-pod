@@ -64,7 +64,26 @@ func (a *App) sdk(ctx context.Context, path string, args Args, kv ...string) ([]
 	for i := 0; i+1 < len(kv); i += 2 {
 		f.Set(kv[i], kv[i+1])
 	}
-	return a.wp(ctx, http.MethodPost, "/api-sdk/"+path, f, nil)
+	for attempt := 0; ; attempt++ {
+		b, err := a.wp(ctx, http.MethodPost, "/api-sdk/"+path, f, nil)
+		// wire-pod caches its robot connection. When the robot's recorded address changes (a pod
+		// recreation behind NAT) the cached connection is closed under it and every RPC answers
+		// "rpc error: ... client connection is closing", sometimes as a bare body without the
+		// "error:" prefix. Dropping the cached connection makes wire-pod redial; retry once.
+		stale := (err != nil && strings.Contains(err.Error(), "rpc error")) ||
+			(err == nil && strings.HasPrefix(strings.TrimSpace(string(b)), "rpc error"))
+		if !stale {
+			return b, err
+		}
+		if attempt == 0 {
+			a.wp(ctx, http.MethodPost, "/api-sdk/disconnect", url.Values{"serial": {r.Esn}}, nil)
+			continue
+		}
+		if err == nil {
+			err = fmt.Errorf("wire-pod %s: %s", path, strings.TrimSpace(string(b)))
+		}
+		return nil, err
+	}
 }
 
 // settingsJdoc pulls the robot's settings through wire-pod. The handler also refreshes wire-pod's cached
