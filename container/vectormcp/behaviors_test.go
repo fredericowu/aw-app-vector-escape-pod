@@ -246,17 +246,25 @@ func TestDanceRetriesRobotState(t *testing.T) {
 
 func TestColdCacheTrickRechecksSafetyBeforePlaying(t *testing.T) {
 	e := newEnv(t, true)
-	e.robot.mu.Lock(); e.robot.stateCalls = 0; e.robot.mu.Unlock()
+	e.robot.mu.Lock()
+	e.robot.stateCalls = 0
+	e.robot.mu.Unlock()
 	if r := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true}); r.IsError {
 		t.Fatalf("%+v", r)
 	}
-	e.robot.mu.Lock(); n := e.robot.stateCalls; e.robot.mu.Unlock()
+	e.robot.mu.Lock()
+	n := e.robot.stateCalls
+	e.robot.mu.Unlock()
 	if n != 2 {
 		t.Fatalf("cold cache must gate before and after the live lookup, got %d robot_state reads", n)
 	}
-	e.robot.mu.Lock(); e.robot.stateCalls = 0; e.robot.mu.Unlock()
+	e.robot.mu.Lock()
+	e.robot.stateCalls = 0
+	e.robot.mu.Unlock()
 	e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
-	e.robot.mu.Lock(); n = e.robot.stateCalls; e.robot.mu.Unlock()
+	e.robot.mu.Lock()
+	n = e.robot.stateCalls
+	e.robot.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("warm cache needs a single gate, got %d", n)
 	}
