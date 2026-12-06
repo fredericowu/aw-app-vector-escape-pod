@@ -283,11 +283,7 @@ func motionTools() []Tool {
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
 					// Always zero the motors, even when the call is cancelled mid-drive.
-					defer func() {
-						zctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-						defer cancel()
-						c.StopAllMotors(zctx, &vectorpb.StopAllMotorsRequest{})
-					}()
+					defer c.stopMotors()
 					if _, err := c.DriveWheels(ctx, &vectorpb.DriveWheelsRequest{LeftWheelMmps: float32(l), RightWheelMmps: float32(r), LeftWheelMmps2: float32(l), RightWheelMmps2: float32(r)}); err != nil {
 						return nil, err
 					}
@@ -313,7 +309,7 @@ func motionTools() []Tool {
 					return nil, err
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					defer c.StopAllMotors(context.Background(), &vectorpb.StopAllMotorsRequest{})
+					defer c.stopMotors()
 					resp, err := c.DriveStraight(ctx, &vectorpb.DriveStraightRequest{SpeedMmps: float32(s), DistMm: float32(d)})
 					if err != nil {
 						return nil, err
@@ -336,7 +332,7 @@ func motionTools() []Tool {
 					return nil, err
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					defer c.StopAllMotors(context.Background(), &vectorpb.StopAllMotorsRequest{})
+					defer c.stopMotors()
 					resp, err := c.TurnInPlace(ctx, &vectorpb.TurnInPlaceRequest{AngleRad: float32(d * math.Pi / 180), SpeedRadPerSec: float32(s * math.Pi / 180), AccelRadPerSec2: 10, TolRad: 0.05})
 					if err != nil {
 						return nil, err
@@ -383,7 +379,7 @@ func motionTools() []Tool {
 		{"go_to_charger", "Drive back onto the charger (needs the charger in view; can take up to a minute). Example: {}.",
 			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					defer c.StopAllMotors(context.Background(), &vectorpb.StopAllMotorsRequest{})
+					defer c.stopMotors()
 					st, err := c.DriveOnCharger(ctx, &vectorpb.DriveOnChargerRequest{})
 					if err != nil {
 						return nil, err
@@ -394,7 +390,7 @@ func motionTools() []Tool {
 		{"leave_charger", "Drive off the charger. Example: {}.",
 			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					defer c.StopAllMotors(context.Background(), &vectorpb.StopAllMotorsRequest{})
+					defer c.stopMotors()
 					st, err := c.DriveOffCharger(ctx, &vectorpb.DriveOffChargerRequest{})
 					if err != nil {
 						return nil, err

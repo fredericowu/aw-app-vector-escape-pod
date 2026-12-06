@@ -117,6 +117,11 @@ func (w *fakeWirePod) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log = append(w.log, r.URL.Path)
+	// like wire-pod's Lookup, SDK handlers only match an explicit, known ESN
+	if strings.HasPrefix(r.URL.Path, "/api-sdk/") && r.FormValue("serial") != "00e00000" && r.FormValue("serial") != "00e00001" {
+		rw.Write([]byte("error: robot " + r.FormValue("serial") + " not found in bot info"))
+		return
+	}
 	switch r.URL.Path {
 	case "/api-sdk/volume":
 		if w.failVol {
@@ -511,5 +516,65 @@ func TestWavResampleAndChunking(t *testing.T) {
 	}
 	if got := chunkText("a b c", 500); len(got) != 1 {
 		t.Fatal(got)
+	}
+}
+
+func TestDefaultRobotSerialIsSentToWirePod(t *testing.T) {
+	e := newEnv(t, true)
+	if r := e.call(t, "get_settings", nil); r.IsError {
+		t.Fatalf("get_settings with no serial must resolve the only robot: %s", r.Content[0].Text)
+	}
+}
+
+func TestSetSettingsValidatesEverythingBeforeWriting(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "set_settings", map[string]any{"master_volume": 2, "button_wakeword": "bogus"})
+	if !r.IsError {
+		t.Fatal("invalid button_wakeword must be rejected")
+	}
+	if p := e.wp.paths(); len(p) != 0 {
+		t.Fatalf("nothing may be written when any field is invalid, wire-pod saw %v", p)
+	}
+}
+
+func TestMuteRemembersVolumePerRobot(t *testing.T) {
+	e := newEnv(t, true)
+	info := `{"global_guid":"G","robots":[{"esn":"00e00000","ip_address":"1.1.1.1","guid":"a"},{"esn":"00e00001","ip_address":"1.1.1.2","guid":"b"}]}`
+	os.WriteFile(filepath.Join(e.data, "chipper", "jdocs", "botSdkInfo.json"), []byte(info), 0o644)
+	set := func(v string, serial string) {
+		e.wp.mu.Lock()
+		e.wp.settings["master_volume"] = json.Number(v)
+		e.wp.mu.Unlock()
+		if r := e.call(t, "mute", map[string]any{"serial": serial}); r.IsError {
+			t.Fatal(r.Content[0].Text)
+		}
+	}
+	set("2", "00e00000")
+	set("5", "00e00001")
+	if r := e.call(t, "unmute", map[string]any{"serial": "00e00000"}); r.IsError || !strings.Contains(r.Content[0].Text, `"master_volume": 2`) {
+		t.Fatalf("robot A must get back its own volume: %+v", r)
+	}
+}
+
+func TestKnowledgeGraphSendsOnlyRequestedFields(t *testing.T) {
+	e := newEnv(t, true)
+	if r := e.call(t, "wirepod_set_knowledge_graph", map[string]any{"config": map[string]any{"model": "gpt-x"}}); r.IsError {
+		t.Fatal(r.Content[0].Text)
+	}
+	var body string
+	for _, l := range e.wp.paths() {
+		if strings.HasPrefix(l, "body:") {
+			body = l
+		}
+	}
+	if body != `body:{"model":"gpt-x"}` {
+		t.Fatalf("a model-only update must not carry the stale masked key: %q", body)
+	}
+}
+
+func TestListRobotsReportsActivation(t *testing.T) {
+	e := newEnv(t, true)
+	if r := e.call(t, "list_robots", nil); !strings.Contains(r.Content[0].Text, `"activated": true`) {
+		t.Fatalf("%s", r.Content[0].Text)
 	}
 }

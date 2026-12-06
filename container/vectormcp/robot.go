@@ -33,6 +33,7 @@ type botInfo struct {
 // Robot is one resolved target: its serial, the address we dial and the bearer token.
 type Robot struct {
 	Esn, RecordedIP, IP, GUID, Name string
+	Activated                       bool
 }
 
 func (a *App) robots() ([]Robot, error) {
@@ -57,7 +58,7 @@ func (a *App) robots() ([]Robot, error) {
 		if a.RobotIP != "" {
 			ip = a.RobotIP
 		}
-		out = append(out, Robot{Esn: r.Esn, RecordedIP: r.IPAddress, IP: ip, GUID: guid, Name: r.Name})
+		out = append(out, Robot{Esn: r.Esn, RecordedIP: r.IPAddress, IP: ip, GUID: guid, Name: r.Name, Activated: r.Activated})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("%s", noRobot)
@@ -215,4 +216,12 @@ func statusBits(s uint32) map[string]bool {
 		"wheels_moving": f(vectorpb.RobotStatus_ROBOT_STATUS_ARE_WHEELS_MOVING), "being_held": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_BEING_HELD),
 		"motion_detected": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_MOTION_DETECTED), "calm_power_mode": f(vectorpb.RobotStatus_ROBOT_STATUS_CALM_POWER_MODE),
 	}
+}
+
+// stopMotors zeroes the motors with its own short deadline, independent of the (possibly expired) tool context,
+// so a robot that stopped answering can never hang the handler before control is released.
+func (c *Conn) stopMotors() {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	c.StopAllMotors(ctx, &vectorpb.StopAllMotorsRequest{})
 }

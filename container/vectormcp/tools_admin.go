@@ -247,16 +247,9 @@ func adminTools() []Tool {
 				if !ok || len(patch) == 0 {
 					return nil, fmt.Errorf("config must be a non-empty object")
 				}
-				b, err := a.wp(ctx, http.MethodGet, "/api/get_kg_api", nil, nil)
-				if err != nil {
-					return nil, err
-				}
-				cur := map[string]any{}
-				json.Unmarshal(b, &cur)
-				for k, v := range patch {
-					cur[k] = v
-				}
-				return post(ctx, a, "/api/set_kg_api", cur)
+				// wire-pod decodes a partial object over its own current config and keeps a masked key
+				// only when it matches, so send just the requested fields.
+				return post(ctx, a, "/api/set_kg_api", patch)
 			}},
 		getTool("wirepod_get_stt", "Speech-to-text language/service info. Example: {}.", "/api/get_stt_info"),
 		{"wirepod_set_stt", "Switch the speech-recognition language (downloads the model when missing; poll the reported status). Example: {\"language\":\"pt-BR\"}.",

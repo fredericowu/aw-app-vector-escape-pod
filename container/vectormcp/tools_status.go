@@ -61,7 +61,7 @@ func statusTools() []Tool {
 				}
 				var out []map[string]any
 				for _, r := range rs {
-					out = append(out, map[string]any{"serial": r.Esn, "name": r.Name, "recorded_ip": r.RecordedIP, "effective_ip": r.IP})
+					out = append(out, map[string]any{"serial": r.Esn, "name": r.Name, "recorded_ip": r.RecordedIP, "effective_ip": r.IP, "activated": r.Activated})
 				}
 				return jsonResult(out), nil
 			}},
@@ -199,6 +199,16 @@ func eyePreset(v string) (string, error) {
 
 func (a *App) statePath(name string) string { return filepath.Join(a.StateDir, name) }
 
+// volumeFile is the remembered pre-mute volume, one file per robot serial.
+func (a *App) volumeFile(esn string) string {
+	return a.statePath("prev_volume_" + strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, esn))
+}
+
 func (a *App) setVolume(ctx context.Context, args Args, level int) (map[string]any, error) {
 	return a.writeSetting(ctx, args, "volume", "volume", strconv.Itoa(level))
 }
@@ -232,31 +242,25 @@ func settingsTools() []Tool {
 				"locale": str("locale"), "default_location": str("location"), "time_zone": str("IANA zone"), "clock_24_hour": boolean("24h clock"),
 				"temp_is_fahrenheit": boolean("Fahrenheit"), "button_wakeword": enum("wake button", "hey_vector", "alexa")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
-				var applied []string
-				do := func(path string, kv ...string) error {
-					if _, err := a.sdk(ctx, path, args, kv...); err != nil {
-						return fmt.Errorf("%s: %v (applied so far: %v)", path, err, applied)
-					}
-					applied = append(applied, path)
-					return nil
+				// Validate everything first so a bad field never leaves the robot half-changed.
+				type op struct {
+					path string
+					kv   []string
 				}
+				var ops []op
 				if args.Has("master_volume") {
 					v, err := args.Range("master_volume", 0, 0, 5)
 					if err != nil {
 						return nil, err
 					}
-					if err := do("volume", "volume", strconv.Itoa(int(v))); err != nil {
-						return nil, err
-					}
+					ops = append(ops, op{"volume", []string{"volume", strconv.Itoa(int(v))}})
 				}
 				if args.Has("eye_color") {
 					p, err := eyePreset(args.Str("eye_color"))
 					if err != nil {
 						return nil, err
 					}
-					if err := do("eye_color", "color", p); err != nil {
-						return nil, err
-					}
+					ops = append(ops, op{"eye_color", []string{"color", p}})
 				}
 				if args.Has("eye_hue") || args.Has("eye_saturation") {
 					h, err := args.Range("eye_hue", 0, 0, 1)
@@ -267,47 +271,44 @@ func settingsTools() []Tool {
 					if err != nil {
 						return nil, err
 					}
-					if err := do("custom_eye_color", "hue", strconv.FormatFloat(h, 'f', -1, 64), "sat", strconv.FormatFloat(s, 'f', -1, 64)); err != nil {
-						return nil, err
-					}
+					ops = append(ops, op{"custom_eye_color", []string{"hue", strconv.FormatFloat(h, 'f', -1, 64), "sat", strconv.FormatFloat(s, 'f', -1, 64)}})
 				}
 				for _, p := range [][2]string{{"locale", "locale"}, {"default_location", "location"}, {"time_zone", "timezone"}} {
 					if args.Has(p[0]) {
 						if args.Str(p[0]) == "" {
 							return nil, fmt.Errorf("%s must not be empty", p[0])
 						}
-						if err := do(p[1], p[1], args.Str(p[0])); err != nil {
-							return nil, err
-						}
+						ops = append(ops, op{p[1], []string{p[1], args.Str(p[0])}})
 					}
 				}
 				if args.Has("clock_24_hour") {
-					if err := do(map[bool]string{true: "time_format_24", false: "time_format_12"}[args.Bool("clock_24_hour")]); err != nil {
-						return nil, err
-					}
+					ops = append(ops, op{map[bool]string{true: "time_format_24", false: "time_format_12"}[args.Bool("clock_24_hour")], nil})
 				}
 				if args.Has("temp_is_fahrenheit") {
-					if err := do(map[bool]string{true: "temp_f", false: "temp_c"}[args.Bool("temp_is_fahrenheit")]); err != nil {
-						return nil, err
-					}
+					ops = append(ops, op{map[bool]string{true: "temp_f", false: "temp_c"}[args.Bool("temp_is_fahrenheit")], nil})
 				}
 				if args.Has("button_wakeword") {
 					switch args.Str("button_wakeword") {
 					case "hey_vector":
-						err := do("button_hey_vector")
-						if err != nil {
-							return nil, err
-						}
+						ops = append(ops, op{"button_hey_vector", nil})
 					case "alexa":
-						if err := do("button_alexa"); err != nil {
-							return nil, err
-						}
+						ops = append(ops, op{"button_alexa", nil})
 					default:
 						return nil, fmt.Errorf("button_wakeword must be hey_vector or alexa")
 					}
 				}
-				if len(applied) == 0 {
+				if len(ops) == 0 {
 					return nil, fmt.Errorf("no setting given; pass at least one field")
+				}
+				var applied []string
+				for _, o := range ops {
+					if _, err := a.sdk(ctx, o.path, args, o.kv...); err != nil {
+						if len(applied) > 0 {
+							a.settingsJdoc(ctx, args) // resync wire-pod's cache for what did change
+						}
+						return nil, fmt.Errorf("%s: %v (applied before the failure: %v)", o.path, err, applied)
+					}
+					applied = append(applied, o.path)
 				}
 				jd, err := a.settingsJdoc(ctx, args)
 				if err != nil {
@@ -330,13 +331,22 @@ func settingsTools() []Tool {
 			}},
 		{"mute", "Mute the robot (volume 0). The previous level is remembered for unmute. Example: {}.",
 			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
+				r, err := a.pick(args.Str("serial"))
+				if err != nil {
+					return nil, err
+				}
+				args["serial"] = r.Esn
 				jd, err := a.settingsJdoc(ctx, args)
 				if err != nil {
 					return nil, err
 				}
 				if cur, ok := jd["master_volume"].(float64); ok && cur > 0 {
-					os.MkdirAll(a.StateDir, 0o755)
-					os.WriteFile(a.statePath("prev_volume"), []byte(strconv.Itoa(int(cur))), 0o644)
+					if err := os.MkdirAll(a.StateDir, 0o755); err != nil {
+						return nil, fmt.Errorf("cannot remember the current volume, not muting: %v", err)
+					}
+					if err := os.WriteFile(a.volumeFile(r.Esn), []byte(strconv.Itoa(int(cur))), 0o644); err != nil {
+						return nil, fmt.Errorf("cannot remember the current volume, not muting: %v", err)
+					}
 				}
 				jd, err = a.setVolume(ctx, args, 0)
 				if err != nil {
@@ -346,8 +356,13 @@ func settingsTools() []Tool {
 			}},
 		{"unmute", "Restore the volume remembered by mute (default 3 when none). Example: {}.",
 			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
+				r, err := a.pick(args.Str("serial"))
+				if err != nil {
+					return nil, err
+				}
+				args["serial"] = r.Esn
 				lvl := 3
-				if b, err := os.ReadFile(a.statePath("prev_volume")); err == nil {
+				if b, err := os.ReadFile(a.volumeFile(r.Esn)); err == nil {
 					if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && n >= 1 && n <= 5 {
 						lvl = n
 					}

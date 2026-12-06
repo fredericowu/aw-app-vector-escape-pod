@@ -55,10 +55,12 @@ func (a *App) wp(ctx context.Context, method, path string, form url.Values, json
 }
 
 func (a *App) sdk(ctx context.Context, path string, args Args, kv ...string) ([]byte, error) {
-	f := url.Values{}
-	if s := args.Str("serial"); s != "" {
-		f.Set("serial", s)
+	// wire-pod's Lookup only matches an explicit ESN, so resolve the default robot here.
+	r, err := a.pick(args.Str("serial"))
+	if err != nil {
+		return nil, err
 	}
+	f := url.Values{"serial": {r.Esn}}
 	for i := 0; i+1 < len(kv); i += 2 {
 		f.Set(kv[i], kv[i+1])
 	}
