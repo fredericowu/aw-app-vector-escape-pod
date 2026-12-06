@@ -107,7 +107,7 @@
         "type": "string",
         "default": "en-US",
         "title": "Speech language",
-        "description": "Language the pod listens for (wire-pod STT_LANGUAGE, e.g. en-US, pt-BR, de-DE). Changing it recreates the container."
+        "description": "Language the pod listens for on FIRST setup (wire-pod STT_LANGUAGE, e.g. en-US, pt-BR, de-DE). Once the pod is set up, wire-pod keeps the language saved in its own config, so change it afterwards in the wire-pod web UI (Settings)."
       },
       "disable_mdns": {
         "type": "string",
