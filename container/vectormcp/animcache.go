@@ -52,9 +52,15 @@ func (a *App) storeAnimations(serial string, names []string) {
 		return
 	}
 	if b, err := json.Marshal(names); err == nil {
-		tmp := a.animCachePath(serial) + ".tmp"
-		if os.WriteFile(tmp, b, 0o644) == nil {
-			os.Rename(tmp, a.animCachePath(serial))
+		tmp, err := os.CreateTemp(a.StateDir, "animations-*.tmp")
+		if err != nil {
+			return
+		}
+		defer os.Remove(tmp.Name())
+		_, werr := tmp.Write(b)
+		cerr := tmp.Close()
+		if werr == nil && cerr == nil {
+			os.Rename(tmp.Name(), a.animCachePath(serial))
 		}
 	}
 }

@@ -243,3 +243,30 @@ func TestDanceRetriesRobotState(t *testing.T) {
 		t.Fatalf("with no robot_state the gate stays closed and nothing is sent: %+v", r)
 	}
 }
+
+func TestColdCacheTrickRechecksSafetyBeforePlaying(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.mu.Lock(); e.robot.stateCalls = 0; e.robot.mu.Unlock()
+	if r := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true}); r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	e.robot.mu.Lock(); n := e.robot.stateCalls; e.robot.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("cold cache must gate before and after the live lookup, got %d robot_state reads", n)
+	}
+	e.robot.mu.Lock(); e.robot.stateCalls = 0; e.robot.mu.Unlock()
+	e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	e.robot.mu.Lock(); n = e.robot.stateCalls; e.robot.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("warm cache needs a single gate, got %d", n)
+	}
+}
+
+func TestListAnimationsRefreshBypassesCache(t *testing.T) {
+	e := newEnv(t, true)
+	e.call(t, "list_animations", nil)
+	e.call(t, "list_animations", map[string]any{"refresh": true})
+	if e.robot.listCalls != 2 {
+		t.Fatalf("refresh must re-read from the robot, got %d list calls", e.robot.listCalls)
+	}
+}
