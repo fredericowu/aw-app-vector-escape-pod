@@ -44,7 +44,8 @@
       "WIREPOD_STT_LANGUAGE": "${config.stt_language}",
       "WIREPOD_USE_INBUILT_BLE": "false",
       "DISABLE_MDNS": "${config.disable_mdns}",
-      "TZ": "${config.timezone}"
+      "TZ": "${config.timezone}",
+      "WIREPOD_ROBOT_IP": "${config.robot_ip}"
     },
     "volumes": [
       {
@@ -143,6 +144,12 @@
         "default": "UTC",
         "title": "Timezone",
         "description": "IANA timezone for the pod (weather and time answers). Changing it recreates the container."
+      },
+      "robot_ip": {
+        "type": "string",
+        "default": "",
+        "title": "Robot LAN address",
+        "description": "Your Vector's real LAN IPv4 (reserve it in your router so it does not change). Behind a VM or bridge (macOS, rootless podman) the pod sees every robot as its own container address, so SDK calls such as volume and control dial the pod itself and fail with 'unknown service ExternalInterface'. When set, the pod redirects those dials to this address. One robot per pod. Changing it recreates the container."
       }
     },
     "required": []

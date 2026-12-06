@@ -3,6 +3,15 @@
 # entrypoint that fixes two behaviours of the upstream image that break a
 # persistent install (see aw-entrypoint.sh). No code is compiled here, so the
 # build needs no emulation for the arm64 leg.
+# robotproxy: static Go helper (see aw-entrypoint.sh, item 4). Cross-compiled on the build
+# platform for the target arch, so the arm64 leg still needs no emulation.
+FROM --platform=$BUILDPLATFORM golang:1.25 AS robotproxy
+ARG TARGETOS=linux
+ARG TARGETARCH
+WORKDIR /src
+COPY robotproxy/ .
+RUN go vet ./... && go test ./... && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /robotproxy .
+
 FROM ghcr.io/kercre123/wire-pod@sha256:f26498353277ef910f947323cc9ee6bf8e5e748f3cd630f060aab4cdf7706310
 
 LABEL org.opencontainers.image.source="https://github.com/fredericowu/aw-app-vector-escape-pod" \
@@ -16,6 +25,7 @@ ADD --checksum=sha256:1214e5658f109a08de88898b7f982eff093e9451baceb2803826588120
     https://raw.githubusercontent.com/kercre123/wire-pod/c72ac943a8ee6280db3b730ce7d1c83f93cde40f/vector-cloud/build/vic-cloud \
     /opt/aw/vic-cloud
 
+COPY --from=robotproxy /robotproxy /opt/aw/robotproxy
 COPY aw-entrypoint.sh /usr/local/bin/aw-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh
 
