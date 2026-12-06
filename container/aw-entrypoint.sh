@@ -110,6 +110,33 @@ if [ -n "${ROBOT_IP}" ]; then
     fi
 fi
 
+# 6. STT provider. The upstream chipper binary is compiled for vosk only and start.sh runs it whatever
+#    STT_SERVICE says, so "whisper" needs the separately built binary (see the Dockerfile). The service
+#    itself reaches an already set-up pod through WIREPOD_STT_SERVICE -> source.sh -> STT_SERVICE, which
+#    wire-pod's config loader applies over the saved service on every start. whisper without a key (or
+#    without the binary) is a logged error and a fall back to vosk, never a crash.
+select_stt() {
+    local live="${APP_ROOT}/chipper/chipper" vosk_bin="${AW_CHIPPER_VOSK:-/opt/aw/chipper-vosk}"
+    local whisper_bin="${AW_CHIPPER_WHISPER:-/opt/aw/chipper-whisper}"
+    if [ "${WIREPOD_STT_SERVICE:-}" = "whisper" ]; then
+        if [ -z "${OPENAI_KEY:-}" ]; then
+            echo "aw-entrypoint: ERROR stt_service=whisper but openai_api_key is empty; falling back to vosk" >&2
+            export WIREPOD_STT_SERVICE=vosk
+        elif [ ! -x "${whisper_bin}" ]; then
+            echo "aw-entrypoint: ERROR stt_service=whisper but ${whisper_bin} is missing; falling back to vosk" >&2
+            export WIREPOD_STT_SERVICE=vosk
+        fi
+    fi
+    [ -d "${APP_ROOT}/chipper" ] || return 0
+    if [ "${WIREPOD_STT_SERVICE:-}" = "whisper" ]; then
+        ln -sfn "${whisper_bin}" "${live}"
+        echo "aw-entrypoint: STT = OpenAI Whisper (audio is sent to OpenAI; key configured, value not logged)"
+    elif [ -x "${vosk_bin}" ]; then
+        ln -sfn "${vosk_bin}" "${live}"
+    fi
+}
+select_stt
+
 # Before the upstream entrypoint relinks (a restart keeps the container layer,
 # so a regular file there may be newer than the volume copy).
 mirror_back

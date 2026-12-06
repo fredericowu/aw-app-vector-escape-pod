@@ -1,0 +1,281 @@
+--- a/pkg/wirepod/stt/whisper/Whisper.go
++++ b/pkg/wirepod/stt/whisper/Whisper.go
+@@ -4,11 +4,15 @@
+ 	"bytes"
+ 	"encoding/binary"
+ 	"encoding/json"
++	"fmt"
+ 	"io"
+ 	"mime/multipart"
+ 	"net/http"
+ 	"os"
++	"regexp"
+ 	"strings"
++	"sync"
++	"time"
+ 
+ 	"github.com/go-audio/audio"
+ 	"github.com/go-audio/wav"
+@@ -25,13 +29,96 @@
+ }
+ 
+ func Init() error {
++	if b, err := os.ReadFile(statusPath()); err == nil {
++		statusMu.Lock()
++		json.Unmarshal(b, &state)
++		statusMu.Unlock()
++	}
+ 	if os.Getenv("OPENAI_KEY") == "" {
+-		logger.Println("This is an early implementation of the Whisper API which has not been implemented into the web interface. You must set the OPENAI_KEY env var.")
+-		//os.Exit(1)
++		logger.Println("[whisper] OPENAI_KEY is not set: every transcription will fail until a key is configured")
++	} else {
++		logger.Println("[whisper] OpenAI key configured (value never logged)")
+ 	}
+ 	return nil
+ }
+ 
++// --- aw patch: STT failure logging and status ---------------------------------------------
++
++const (
++	requestTimeout = 30 * time.Second
++	bodySnippetMax = 200
++)
++
++var keyLike = regexp.MustCompile(`sk-[A-Za-z0-9*_\-]{3,}`)
++
++// redact removes the configured key and anything shaped like an OpenAI key from text that is
++// about to be logged. OpenAI echoes a masked key in its 401 body.
++func redact(s string) string {
++	if k := os.Getenv("OPENAI_KEY"); k != "" {
++		s = strings.ReplaceAll(s, k, "[redacted]")
++	}
++	return keyLike.ReplaceAllString(s, "sk-[redacted]")
++}
++
++func snippet(b []byte) string {
++	s := strings.Join(strings.Fields(redact(string(b))), " ")
++	if len(s) > bodySnippetMax {
++		s = s[:bodySnippetMax] + "..."
++	}
++	return s
++}
++
++type status struct {
++	LastError   string `json:"last_error"`
++	LastErrorAt string `json:"last_error_at"`
++	LastOKAt    string `json:"last_ok_at"`
++	Errors      int    `json:"errors"`
++	OK          int    `json:"ok"`
++}
++
++var (
++	statusMu sync.Mutex
++	state    status
++)
++
++func statusPath() string {
++	if p := os.Getenv("AW_STT_STATUS_FILE"); p != "" {
++		return p
++	}
++	return "/data/vectormcp/stt-status.json"
++}
++
++func saveStatus() {
++	b, err := json.Marshal(state)
++	if err != nil {
++		return
++	}
++	tmp := statusPath() + ".tmp"
++	if os.WriteFile(tmp, b, 0600) == nil {
++		os.Rename(tmp, statusPath())
++	}
++}
++
++// fail logs one STT failure with its context and records it as the last error.
++func fail(stage, language string, took time.Duration, status int, detail string) error {
++	msg := fmt.Sprintf("%s: status=%d language=%q duration=%s detail=%s", stage, status, language, took.Round(time.Millisecond), redact(detail))
++	logger.Println("[whisper] STT ERROR " + msg)
++	statusMu.Lock()
++	state.LastError, state.LastErrorAt = msg, time.Now().UTC().Format(time.RFC3339)
++	state.Errors++
++	saveStatus()
++	statusMu.Unlock()
++	return fmt.Errorf("whisper: %s", msg)
++}
++
++func succeed() {
++	statusMu.Lock()
++	state.LastOKAt = time.Now().UTC().Format(time.RFC3339)
++	state.OK++
++	saveStatus()
++	statusMu.Unlock()
++}
++
+ func pcm2wav(in io.Reader) []byte {
+ 
+ 	// Output file.
+@@ -99,56 +186,83 @@
+ 	return sb.String()
+ }
+ 
+-func makeOpenAIReq(in []byte) string {
+-	url := "https://api.openai.com/v1/audio/transcriptions"
++func makeOpenAIReq(in []byte) (string, error) {
++	url := os.Getenv("AW_WHISPER_URL")
++	if url == "" {
++		url = "https://api.openai.com/v1/audio/transcriptions"
++	}
++	started := time.Now()
++	lang := strings.Split(vars.Config().STT.Language, "-")[0]
++
++	if os.Getenv("OPENAI_KEY") == "" {
++		return "", fail("no api key", lang, 0, 0, "OPENAI_KEY is empty")
++	}
+ 
+ 	buf := new(bytes.Buffer)
+ 	w := multipart.NewWriter(buf)
+ 	w.WriteField("model", "whisper-1")
+-	// Without an explicit language whisper-1 guesses per utterance and gets short
+-	// commands wrong, sometimes returning English for German speech.
+-	if lang := strings.Split(vars.Config().STT.Language, "-")[0]; lang != "" {
++	// AW_WHISPER_LANGUAGE_MODE=auto (default) omits the language field so every utterance is detected on its
++	// own (a pod used in English and Portuguese). "pinned" declares the saved wire-pod language, which helps
++	// short commands in one language.
++	if lang != "" && os.Getenv("AW_WHISPER_LANGUAGE_MODE") == "pinned" {
+ 		w.WriteField("language", lang)
+ 	}
+ 	if vp := buildVocabPrompt(); vp != "" {
+ 		w.WriteField("prompt", vp)
+ 	}
+-	sendFile, _ := w.CreateFormFile("file", "audio.mp3")
++	sendFile, err := w.CreateFormFile("file", "audio.wav")
++	if err != nil {
++		return "", fail("build request", lang, time.Since(started), 0, err.Error())
++	}
+ 	sendFile.Write(in)
+ 	w.Close()
+ 
+-	httpReq, _ := http.NewRequest("POST", url, buf)
++	httpReq, err := http.NewRequest("POST", url, buf)
++	if err != nil {
++		return "", fail("build request", lang, time.Since(started), 0, err.Error())
++	}
+ 	httpReq.Header.Set("Content-Type", w.FormDataContentType())
+ 	httpReq.Header.Set("Authorization", "Bearer "+os.Getenv("OPENAI_KEY"))
+ 
+-	client := &http.Client{}
++	client := &http.Client{Timeout: requestTimeout}
+ 	resp, err := client.Do(httpReq)
+ 	if err != nil {
+-		logger.Println(err)
+-		return "There was an error."
++		return "", fail("http request", lang, time.Since(started), 0, err.Error())
+ 	}
+-
+ 	defer resp.Body.Close()
+ 
+-	response, _ := io.ReadAll(resp.Body)
++	response, err := io.ReadAll(resp.Body)
++	if err != nil {
++		return "", fail("read response", lang, time.Since(started), resp.StatusCode, err.Error())
++	}
++	if resp.StatusCode != http.StatusOK {
++		return "", fail("openai non-200", lang, time.Since(started), resp.StatusCode, snippet(response))
++	}
+ 
+ 	var aiResponse openAiResp
+-	json.Unmarshal(response, &aiResponse)
+-
+-	return aiResponse.Text
++	if err := json.Unmarshal(response, &aiResponse); err != nil {
++		return "", fail("decode response", lang, time.Since(started), resp.StatusCode, err.Error()+" body="+snippet(response))
++	}
++	if strings.TrimSpace(aiResponse.Text) == "" {
++		return "", fail("empty transcript", lang, time.Since(started), resp.StatusCode, "OpenAI returned no text (silence or unrecognised audio)")
++	}
++	succeed()
++	logger.Println(fmt.Sprintf("[whisper] OK status=%d language=%q duration=%s", resp.StatusCode, lang, time.Since(started).Round(time.Millisecond)))
++	return aiResponse.Text, nil
+ }
+ 
+-func STT(req sr.SpeechRequest) (string, error) {
++func STT(req sr.SpeechRequest) (text string, err error) {
++	defer func() {
++		if r := recover(); r != nil {
++			text, err = "", fail("panic", strings.Split(vars.Config().STT.Language, "-")[0], 0, 0, fmt.Sprint(r))
++		}
++	}()
+ 	logger.Println("(Bot " + req.Device + ", Whisper) Processing...")
+ 	speechIsDone := false
+-	var err error
+ 	for {
+ 		_, err = req.GetNextStreamChunk()
+ 		if err != nil {
+-			return "", err
+-		}
+-		if err != nil {
+-			return "", err
++			return "", fail("read audio stream", strings.Split(vars.Config().STT.Language, "-")[0], 0, 0, err.Error())
+ 		}
+ 		// has to be split into 320 []byte chunks for VAD
+ 		speechIsDone, _ = req.DetectEndOfSpeech()
+@@ -161,7 +275,16 @@
+ 	pcmBufTo.Write(req.DecodedMicData)
+ 	pcmBuf := pcm2wav(pcmBufTo.BytesReader())
+ 
+-	transcribedText := strings.ToLower(makeOpenAIReq(pcmBuf))
++	transcribed, err := makeOpenAIReq(pcmBuf)
++	if err != nil {
++		// Already logged with context. An empty transcript is not a crash: the robot just
++		// gets "no audio" instead of a voice-processing error.
++		if strings.HasPrefix(err.Error(), "whisper: empty transcript") {
++			return "", nil
++		}
++		return "", err
++	}
++	transcribedText := strings.ToLower(transcribed)
+ 	logger.Println("Bot " + req.Device + " Transcribed text: " + transcribedText)
+ 	return transcribedText, nil
+ }
+--- a/pkg/wirepod/config-ws/webserver.go
++++ b/pkg/wirepod/config-ws/webserver.go
+@@ -277,7 +277,7 @@
+ 			fmt.Fprint(w, "downloading language model...")
+ 			return
+ 		}
+-	} else if vars.Config().STT.Service == "whisper.cpp" {
++	} else if vars.Config().STT.Service == "whisper.cpp" || vars.Config().STT.Service == "whisper" {
+ 		if !isValidLanguage(request.Language, localization.ValidVoskModels) {
+ 			http.Error(w, "language not valid", http.StatusBadRequest)
+ 			return
+--- a/webroot/js/initial.js
++++ b/webroot/js/initial.js
+@@ -5,14 +5,14 @@
+       const sectionLanguage = document.getElementById("section-language");
+       const languageSelection = document.getElementById("languageSelection");
+ 
+-      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp") {
++      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp" && parsed.provider !== "whisper") {
+         console.log("stt not vosk/whisper");
+         sectionLanguage.style.display = "none";
+         languageSelection.value = "en-US";
+       } else {
+         sectionLanguage.style.display = "block";
+         console.log(parsed.language);
+-        languageSelection.value = "en-US";
++        languageSelection.value = (parsed.provider === "whisper" && parsed.language) ? parsed.language : "en-US";
+       }
+     });
+ }
+--- a/webroot/js/main.js
++++ b/webroot/js/main.js
+@@ -586,7 +586,7 @@
+   fetch("/api/get_stt_info")
+     .then((response) => response.json())
+     .then((parsed) => {
+-      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp") {
++      if (parsed.provider !== "vosk" && parsed.provider !== "whisper.cpp" && parsed.provider !== "whisper") {
+         displayError("languageStatus", `To set the STT language, the provider must be Vosk or Whisper. The current one is '${parsed.sttProvider}'.`);
+         getE("languageSelectionDiv").style.display = "none";
+       } else {

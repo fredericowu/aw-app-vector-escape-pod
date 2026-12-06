@@ -9,7 +9,9 @@ M = json.loads((ROOT / "aw-app.json").read_text())
 def test_image_is_our_overlay_and_overlay_base_is_pinned_by_digest():
     assert M["runtime"]["image"] == "ghcr.io/fredericowu/aw-app-vector-escape-pod:latest"
     dockerfile = (ROOT / "container" / "Dockerfile").read_text()
-    assert re.search(r"^FROM ghcr\.io/kercre123/wire-pod@sha256:[0-9a-f]{64}$", dockerfile, re.M)
+    assert re.search(r"^FROM ghcr\.io/kercre123/wire-pod@sha256:[0-9a-f]{64}( AS wirepod)?$", dockerfile, re.M)
+    # the final stage extends the pinned stage, not a floating tag
+    assert re.search(r"^FROM wirepod$", dockerfile, re.M)
 
 
 def test_ports_published_for_the_robot_and_ui_port_is_the_proxy_port():
@@ -31,7 +33,7 @@ def test_host_announces_by_default_and_pairing_is_browser_side():
     assert env["WIREPOD_USE_INBUILT_BLE"] == "false"
     assert "${config.disable_mdns}" == env["DISABLE_MDNS"]
     # the upstream entrypoint only honours the WIREPOD_-prefixed names (it writes them into source.sh)
-    assert env["WIREPOD_STT_SERVICE"] == "vosk" and "WIREPOD_STT_LANGUAGE" in env
+    assert env["WIREPOD_STT_SERVICE"] == "${config.stt_service}" and "WIREPOD_STT_LANGUAGE" in env
     assert "STT_LANGUAGE" not in env and "STT_SERVICE" not in env
     assert M["config_schema"]["properties"]["disable_mdns"]["default"] == "true"
 
@@ -146,3 +148,16 @@ def test_aw_vector_skill_names_every_tool():
     skill = (ROOT / "skills" / "aw-vector" / "SKILL.md").read_text()
     missing = [t for t in M["contributes"]["mcp"]["provides"] if f"`{t}`" not in skill]
     assert missing == []
+
+
+def test_whisper_stt_config_is_wired_and_the_key_is_secret():
+    m = json.loads((ROOT / "aw-app.json").read_text())
+    props = m["config_schema"]["properties"]
+    assert props["stt_service"]["enum"] == ["vosk", "whisper"] and props["stt_service"]["default"] == "vosk"
+    assert props["openai_api_key"]["x-secret"] is True and props["openai_api_key"]["default"] == ""
+    assert props["kg_intentgraph"]["default"] == "true"
+    env = m["runtime"]["env"]
+    assert env["OPENAI_KEY"] == "${config.openai_api_key}"
+    assert env["AW_WHISPER_LANGUAGE_MODE"] == "${config.whisper_language_mode}"
+    assert props["whisper_language_mode"]["default"] == "auto"
+    assert env["AW_KG_INTENTGRAPH"] == "${config.kg_intentgraph}"

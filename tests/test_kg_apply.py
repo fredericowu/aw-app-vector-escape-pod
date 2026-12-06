@@ -90,3 +90,14 @@ def test_does_not_override_a_knowledge_graph_the_user_enabled(tmp_path):
 
 def test_manifest_declares_the_agents_permission():
     assert "agents:contribute" in M["permissions"]
+
+
+def test_intentgraph_defaults_true_and_is_configurable(tmp_path):
+    r, out = run(tmp_path, AW_KG_ENABLE="true", AW_KG_API_KEY="k")
+    assert json.loads(out.read_text())["intentgraph"] is True
+    (tmp_path / "marker").unlink()
+    r, out = run(tmp_path, AW_KG_ENABLE="true", AW_KG_API_KEY="k", AW_KG_INTENTGRAPH="false")
+    assert json.loads(out.read_text())["intentgraph"] is False
+    (tmp_path / "marker").unlink()
+    r, out = run(tmp_path, AW_KG_ENABLE="true", AW_KG_API_KEY="k", AW_KG_INTENTGRAPH="garbage")
+    assert json.loads(out.read_text())["intentgraph"] is True

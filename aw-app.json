@@ -40,7 +40,9 @@
     ],
     "env": {
       "WIREPOD_DATA_DIR": "/data",
-      "WIREPOD_STT_SERVICE": "vosk",
+      "WIREPOD_STT_SERVICE": "${config.stt_service}",
+      "OPENAI_KEY": "${config.openai_api_key}",
+      "AW_WHISPER_LANGUAGE_MODE": "${config.whisper_language_mode}",
       "WIREPOD_STT_LANGUAGE": "${config.stt_language}",
       "WIREPOD_USE_INBUILT_BLE": "false",
       "DISABLE_MDNS": "${config.disable_mdns}",
@@ -51,6 +53,7 @@
       "AW_KG_API_KEY": "${config.agent_api_key}",
       "AW_KG_MODEL": "${config.agent_model}",
       "AW_KG_ROBOT_NAME": "${config.robot_name}",
+      "AW_KG_INTENTGRAPH": "${config.kg_intentgraph}",
       "VECTORMCP_PORT": "8765"
     },
     "volumes": [
@@ -327,6 +330,33 @@
         "title": "Speech language",
         "description": "Language the pod listens for on FIRST setup (wire-pod STT_LANGUAGE, e.g. en-US, pt-BR, de-DE). Once the pod is set up, wire-pod keeps the language saved in its own config, so change it afterwards in the wire-pod web UI (Settings)."
       },
+      "stt_service": {
+        "type": "string",
+        "enum": [
+          "vosk",
+          "whisper"
+        ],
+        "default": "vosk",
+        "title": "Speech recognition",
+        "description": "'vosk' recognises speech locally (one language at a time, set in 'Speech language'). 'whisper' sends the robot's audio to OpenAI's Whisper API, so English and Portuguese both work, and needs an OpenAI API key below. With 'whisper' and no key the pod logs an error and falls back to vosk. Applied on every start, also on a pod that is already set up. Changing it recreates the container."
+      },
+      "openai_api_key": {
+        "type": "string",
+        "default": "",
+        "x-secret": true,
+        "title": "OpenAI API key (Whisper)",
+        "description": "Used only when 'Speech recognition' is 'whisper'. Everything the robot hears after the wake word is sent to OpenAI for transcription. Kept in app config, never logged or returned by the MCP tools. Changing it recreates the container."
+      },
+      "whisper_language_mode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "pinned"
+        ],
+        "default": "auto",
+        "title": "Whisper language",
+        "description": "Only used with 'whisper'. 'auto' lets OpenAI detect the language of every utterance, so English and Portuguese both work without switching. 'pinned' tells it the pod's saved language (set in wire-pod Settings), which can help short commands in a single language. Changing it recreates the container."
+      },
       "disable_mdns": {
         "type": "string",
         "enum": [
@@ -382,6 +412,16 @@
         "default": "Vector",
         "title": "Robot name",
         "description": "Name the Knowledge Graph uses for the robot."
+      },
+      "kg_intentgraph": {
+        "type": "string",
+        "enum": [
+          "true",
+          "false"
+        ],
+        "default": "true",
+        "title": "Knowledge Graph as intent graph",
+        "description": "Only used with 'Answer with workspace agent'. 'true' lets the agent answer anything wire-pod's own intents do not match (wire-pod's 'intentgraph'). 'false' keeps the Knowledge Graph for explicit questions only. Re-applied on every start, so it survives container recreation."
       }
     },
     "required": []
