@@ -77,11 +77,10 @@ def test_env_placeholders_use_the_core_grammar_and_have_schema_defaults():
 def test_wire_pod_pages_are_windows_and_nav_opens_the_main_one():
     wins = {w["id"]: w["body"] for w in M["contributes"]["windows"]}
     paths = {i: b["path"] for i, b in wins.items() if b["type"] == "managed_app"}
+    # only pages that work cold: /sdkapp/*.html need a ?serial= robot selection (null otherwise)
     assert paths == {
         "vector-escape-pod.main": "/",
-        "vector-escape-pod.bot-setup": "/setup.html",
-        "vector-escape-pod.settings": "/sdkapp/settings.html",
-        "vector-escape-pod.control": "/sdkapp/control.html",
+        "vector-escape-pod.settings": "/setup.html",
     }
     nav = M["contributes"]["nav"]
     assert [n["opens"] for n in nav] == ["vector-escape-pod.main"] and nav[0]["section"] == "workspace"

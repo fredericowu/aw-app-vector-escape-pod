@@ -78,33 +78,13 @@
         }
       },
       {
-        "id": "vector-escape-pod.bot-setup",
-        "title": "Vector: Bot Setup",
-        "icon": "bluetooth",
-        "body": {
-          "type": "managed_app",
-          "kind": "web",
-          "path": "/setup.html"
-        }
-      },
-      {
         "id": "vector-escape-pod.settings",
-        "title": "Vector: Settings",
+        "title": "Vector: Server Settings",
         "icon": "settings",
         "body": {
           "type": "managed_app",
           "kind": "web",
-          "path": "/sdkapp/settings.html"
-        }
-      },
-      {
-        "id": "vector-escape-pod.control",
-        "title": "Vector: Control",
-        "icon": "gamepad-2",
-        "body": {
-          "type": "managed_app",
-          "kind": "web",
-          "path": "/sdkapp/control.html"
+          "path": "/setup.html"
         }
       },
       {
