@@ -1,4 +1,5 @@
 import os
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -115,15 +116,27 @@ def test_installs_vic_cloud_into_the_volume_without_overwriting(tmp_path, monkey
     assert dest.read_bytes() == b"\x7fELFcustom"
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def run_env(app, data, cmd, **extra):
     env = dict(os.environ, AW_APP_ROOT=str(app), WIREPOD_DATA_DIR=str(data), AW_MIRROR_INTERVAL="0.2")
     env.update(extra)
     return subprocess.run(["bash", str(SCRIPT)] + cmd, env=env, capture_output=True, text=True, timeout=20)
 
 
-def fake_proxy(tmp_path):
+def fake_proxy(tmp_path, bind=True):
+    """A stand-in helper: logs its env and (optionally) really listens, like the real one."""
     bin_ = tmp_path / "robotproxy"
-    bin_.write_text('#!/bin/sh\necho "$ROBOTPROXY_ROBOT_IP $ROBOTPROXY_LISTEN" >> "%s/proxy.log"\nexec sleep 30\n' % tmp_path)
+    bin_.write_text(
+        '#!/usr/bin/env python3\nimport os, socket, time\n'
+        'open("%s/proxy.log", "a").write(os.environ["ROBOTPROXY_ROBOT_IP"] + " " + os.environ["ROBOTPROXY_LISTEN"] + "\\n")\n'
+        'if %s:\n    h, p = os.environ["ROBOTPROXY_LISTEN"].split(":")\n'
+        '    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n'
+        '    s.bind((h, int(p))); s.listen(5)\ntime.sleep(30)\n' % (tmp_path, bind))
     bin_.chmod(0o755)
     return bin_
 
@@ -131,10 +144,10 @@ def fake_proxy(tmp_path):
 def test_robot_ip_points_the_pods_https_client_at_the_redirecting_proxy(tmp_path):
     app, data = layout(tmp_path)
     r = run_env(app, data, ["sh", "-c", "echo $HTTPS_PROXY $NO_PROXY"], WIREPOD_ROBOT_IP="192.168.1.50",
-                AW_ROBOTPROXY=str(fake_proxy(tmp_path)), AW_ROBOTPROXY_PORT="8899")
+                AW_ROBOTPROXY=str(fake_proxy(tmp_path)), AW_ROBOTPROXY_PORT=str(free_port()))
     assert r.returncode == 0
-    assert "http://127.0.0.1:8899 localhost,127.0.0.1" in r.stdout
-    assert "192.168.1.50 127.0.0.1:8899" in (tmp_path / "proxy.log").read_text()
+    assert "http://127.0.0.1:" in r.stdout and "localhost,127.0.0.1" in r.stdout
+    assert "192.168.1.50 127.0.0.1:" in (tmp_path / "proxy.log").read_text()
 
 
 def test_no_robot_ip_leaves_the_pod_network_untouched(tmp_path):
@@ -147,7 +160,16 @@ def test_no_robot_ip_leaves_the_pod_network_untouched(tmp_path):
 
 def test_a_malformed_robot_ip_is_ignored_not_trusted(tmp_path):
     app, data = layout(tmp_path)
-    r = run_env(app, data, ["sh", "-c", "echo [$HTTPS_PROXY]"], WIREPOD_ROBOT_IP="1.2.3.4;rm -rf /",
+    r = run_env(app, data, ["sh", "-c", "echo [$HTTPS_PROXY]"], WIREPOD_ROBOT_IP="999.0.0.1",
                 AW_ROBOTPROXY=str(fake_proxy(tmp_path)), HTTPS_PROXY="")
     assert "[]" in r.stdout and "ignoring" in r.stderr
     assert not (tmp_path / "proxy.log").exists()
+
+
+def test_proxy_that_never_listens_is_not_exported_and_the_failure_is_reported(tmp_path):
+    app, data = layout(tmp_path)
+    r = run_env(app, data, ["sh", "-c", "echo [$HTTPS_PROXY]"], WIREPOD_ROBOT_IP="192.168.1.50",
+                AW_ROBOTPROXY=str(fake_proxy(tmp_path, bind=False)), AW_ROBOTPROXY_PORT=str(free_port()),
+                HTTPS_PROXY="http://egress.example:3128")
+    assert "[http://egress.example:3128]" in r.stdout
+    assert "NOT active" in r.stderr and "redirected" not in r.stdout

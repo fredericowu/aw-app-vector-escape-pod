@@ -5,16 +5,20 @@
 // control, ...) dial the pod itself ("unknown service ...ExternalInterface"). wire-pod's gRPC
 // client honours HTTPS_PROXY, so the entrypoint points it here. A CONNECT whose target is one of
 // the pod's own addresses (or its gateway) on the robot port is redirected to the real robot;
-// every other CONNECT is a plain pass-through.
+// every other CONNECT follows the proxy settings the pod was configured with (HTTPS_PROXY /
+// NO_PROXY as the proxy process inherited them): through that egress proxy when there is one,
+// direct otherwise.
 package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -52,6 +56,36 @@ func redirect(target, robot, port string, addrs map[string]bool) string {
 		return target
 	}
 	return net.JoinHostPort(robot, p)
+}
+
+// dial connects to target, through the inherited egress proxy when the environment asks for one.
+func dial(target string) (net.Conn, error) {
+	pu, _ := http.ProxyFromEnvironment(&http.Request{URL: &url.URL{Scheme: "https", Host: target}})
+	if pu == nil {
+		return net.DialTimeout("tcp", target, 10*time.Second)
+	}
+	hp := pu.Host
+	if pu.Port() == "" {
+		hp = net.JoinHostPort(pu.Hostname(), "80")
+	}
+	c, err := net.DialTimeout("tcp", hp, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	hdr := ""
+	if pu.User != nil {
+		pw, _ := pu.User.Password()
+		hdr = "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pu.User.Username()+":"+pw)) + "\r\n"
+	}
+	fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n", target, target, hdr)
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodConnect})
+	if err != nil || resp.StatusCode != http.StatusOK {
+		c.Close()
+		return nil, fmt.Errorf("egress proxy refused CONNECT %s", target)
+	}
+	c.SetReadDeadline(time.Time{})
+	return c, nil
 }
 
 func pipe(a, b net.Conn) {
@@ -102,7 +136,7 @@ func main() {
 			if target != req.Host {
 				log.Printf("robotproxy: %s -> %s", req.Host, target)
 			}
-			up, err := net.DialTimeout("tcp", target, 10*time.Second)
+			up, err := dial(target)
 			if err != nil {
 				io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
 				return

@@ -58,19 +58,40 @@ fi
 #    client (it honours HTTPS_PROXY) and redirects dials to the pod's own address to the robot.
 ROBOT_IP="${WIREPOD_ROBOT_IP:-}"
 PROXY_BIN="${AW_ROBOTPROXY:-/opt/aw/robotproxy}"
-PROXY_ADDR="127.0.0.1:${AW_ROBOTPROXY_PORT:-8899}"
+PROXY_PORT="${AW_ROBOTPROXY_PORT:-8899}"
+PROXY_ADDR="127.0.0.1:${PROXY_PORT}"
+
+valid_ipv4() {
+    local IFS=. o
+    # shellcheck disable=SC2206
+    local -a octets=($1)
+    [[ "$1" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 1
+    for o in "${octets[@]}"; do [ "${#o}" -le 3 ] && [ "$((10#$o))" -le 255 ] || return 1; done
+}
+
 if [ -n "${ROBOT_IP}" ]; then
-    if ! [[ "${ROBOT_IP}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    if ! valid_ipv4 "${ROBOT_IP}"; then
         echo "aw-entrypoint: WIREPOD_ROBOT_IP=${ROBOT_IP} is not an IPv4 address, ignoring" >&2
     elif [ -x "${PROXY_BIN}" ]; then
+        # Started BEFORE the proxy variables are exported below, so the helper inherits the pod's
+        # own HTTPS_PROXY/NO_PROXY (if any) and keeps honouring them for every non-robot dial.
         ( while :; do
             ROBOTPROXY_LISTEN="${PROXY_ADDR}" ROBOTPROXY_ROBOT_IP="${ROBOT_IP}" "${PROXY_BIN}" || true
             sleep 1
           done ) &
         proxy_loop=$!
-        export HTTPS_PROXY="http://${PROXY_ADDR}" https_proxy="http://${PROXY_ADDR}"
-        export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
-        echo "aw-entrypoint: robot SDK dials to the pod's own address are redirected to ${ROBOT_IP}"
+        ready=0
+        for _ in $(seq 1 50); do
+            if (exec 3<>"/dev/tcp/127.0.0.1/${PROXY_PORT}") 2>/dev/null; then ready=1; break; fi
+            sleep 0.1
+        done
+        if [ "${ready}" = 1 ]; then
+            export HTTPS_PROXY="http://${PROXY_ADDR}" https_proxy="http://${PROXY_ADDR}"
+            export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
+            echo "aw-entrypoint: robot SDK dials to the pod's own address are redirected to ${ROBOT_IP}"
+        else
+            echo "aw-entrypoint: robotproxy did not start listening on ${PROXY_ADDR}; robot redirect NOT active" >&2
+        fi
     fi
 fi
 

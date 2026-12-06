@@ -5,7 +5,7 @@
 # build needs no emulation for the arm64 leg.
 # robotproxy: static Go helper (see aw-entrypoint.sh, item 4). Cross-compiled on the build
 # platform for the target arch, so the arm64 leg still needs no emulation.
-FROM --platform=$BUILDPLATFORM golang:1.22 AS robotproxy
+FROM --platform=$BUILDPLATFORM golang:1.25 AS robotproxy
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /src
