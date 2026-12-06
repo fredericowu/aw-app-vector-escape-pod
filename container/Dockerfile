@@ -12,6 +12,15 @@ WORKDIR /src
 COPY robotproxy/ .
 RUN go vet ./... && go test ./... && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /robotproxy .
 
+# vectormcp: MCP server for agents (see README). Same cross-compile approach. It speaks gRPC to the robot with
+# vector-go-sdk pinned to the version wire-pod itself uses, and wire-pod's HTTP API on loopback.
+FROM --platform=$BUILDPLATFORM golang:1.25 AS vectormcp
+ARG TARGETOS=linux
+ARG TARGETARCH
+WORKDIR /src
+COPY vectormcp/ .
+RUN go vet ./... && go test ./... && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /vectormcp .
+
 FROM ghcr.io/kercre123/wire-pod@sha256:f26498353277ef910f947323cc9ee6bf8e5e748f3cd630f060aab4cdf7706310
 
 LABEL org.opencontainers.image.source="https://github.com/fredericowu/aw-app-vector-escape-pod" \
@@ -26,6 +35,7 @@ ADD --checksum=sha256:1214e5658f109a08de88898b7f982eff093e9451baceb2803826588120
     /opt/aw/vic-cloud
 
 COPY --from=robotproxy /robotproxy /opt/aw/robotproxy
+COPY --from=vectormcp /vectormcp /opt/aw/vectormcp
 COPY aw-entrypoint.sh aw-kg-apply.sh /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh /usr/local/bin/aw-kg-apply.sh
 

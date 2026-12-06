@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "vector": {
+      "enabled": true,
+      "type": "http",
+      "url": "http://aw-app-vector-escape-pod:8765/mcp"
+    }
+  }
+}
