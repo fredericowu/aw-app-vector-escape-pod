@@ -256,7 +256,11 @@ authenticates with the Knowledge Graph key (here the Agents Platform key, which 
   Spanish, French, German and Italian; any non-Latin script counts as non-English).
 - OpenAI TTS uses `OPENAI_KEY`, the Whisper key (`openai_api_key`), never the Knowledge Graph key.
 - On any failure (no key, HTTP error, timeout, reply over 4096 bytes) the pod logs `[tts] ERROR ...` with the
-  HTTP status and a redacted body, records it, and speaks the reply with the robot voice instead.
+  HTTP status and a redacted body, records it, and speaks the reply with the robot voice instead. A robot
+  that rejects the audio counts as a failure too, so `openai_ok` only counts replies the robot confirmed.
+- The speech model is `tts-1`. If OpenAI retires it, set the container env `AW_TTS_MODEL` (for example
+  `gpt-4o-mini-tts`) without a rebuild; until then failures fall back to the robot voice.
+- In `auto`, text with letters but no recognisable English word ("Tudo bem.") goes to OpenAI.
 - Every reply logs `[tts] engine=... reason=...`. `wirepod_get_stt` returns a `tts` section (service, voice,
   key configured, last engine, counters, last error; never the key), read from `/data/vectormcp/tts-status.json`.
 - Only the whisper build carries the patch (the stock vosk binary is not rebuilt), so with

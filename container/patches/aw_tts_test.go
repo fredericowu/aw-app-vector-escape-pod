@@ -2,6 +2,7 @@ package wirepod_ttr
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,25 +10,30 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
 )
 
 func TestIsEnglish(t *testing.T) {
 	cases := map[string]bool{
-		"The weather today is sunny and warm.":                    true,
-		"I don't know, but I can find out for you.":               true,
-		"It is a nice day.":                                       true,
-		"Hello! How are you?":                                     true,
-		"Olá! Hoje está um dia muito bonito, você não acha?":      false,
-		"Não sei, mas posso descobrir para você.":                 false,
-		"A capital do Brasil é Brasília.":                         false,
-		"Claro, eu posso ajudar com isso agora.":                  false,
-		"Hola, ¿cómo estás? Muy bien, gracias.":                   false,
-		"Bonjour, je suis très content.":                          false,
-		"Ich bin nicht sicher, aber danke.":                       false,
-		"こんにちは":                                                  false,
-		"42":                                                      true,
-		"":                                                        true,
-		"Brasília is the capital of Brazil.":                      true,
+		"The weather today is sunny and warm.":               true,
+		"I don't know, but I can find out for you.":          true,
+		"It is a nice day.":                                  true,
+		"Hello! How are you?":                                true,
+		"Olá! Hoje está um dia muito bonito, você não acha?": false,
+		"Não sei, mas posso descobrir para você.":            false,
+		"A capital do Brasil é Brasília.":                    false,
+		"Claro, eu posso ajudar com isso agora.":             false,
+		"Hola, ¿cómo estás? Muy bien, gracias.":              false,
+		"Bonjour, je suis très content.":                     false,
+		"Ich bin nicht sicher, aber danke.":                  false,
+		"こんにちは":                                              false,
+		"42":                                                 true,
+		"":                                                   true,
+		"Brasília is the capital of Brazil.":                 true,
+		"Tudo bem.":                                          false,
+		"Pronto!":                                            false,
 	}
 	for text, want := range cases {
 		if got := awIsEnglish(text); got != want {
@@ -94,9 +100,9 @@ func fakeTTS(t *testing.T, code int, body string, got *string, auth *string) {
 
 func TestOpenAISpeechUsesOpenAIKeyAndVoice(t *testing.T) {
 	var got, auth string
-	fakeTTS(t, 200, "\x01\x02\x03\x04", &got, &auth)
+	fakeTTS(t, 200, "\x01\x02\x03\x04\x05\x06", &got, &auth)
 	data, err := awOpenAISpeech("Olá")
-	if err != nil || len(data) != 4 {
+	if err != nil || len(data) != 6 {
 		t.Fatalf("data=%d err=%v", len(data), err)
 	}
 	if auth != "Bearer sk-test-secret-0001" {
@@ -164,5 +170,93 @@ func TestSelectTTSAutoPortuguese(t *testing.T) {
 	}
 	if awSelectTTS("Hello there, my friend.", false) != awTTSVector {
 		t.Fatal("auto + English reply must use the robot voice")
+	}
+}
+
+func TestOpenAISpeechRejectsPCMTooShortForTheResampler(t *testing.T) {
+	var got, auth string
+	t.Setenv("OPENAI_KEY", "sk-test-secret-0001")
+	for _, body := range []string{"\x01\x02", "\x01\x02\x03\x04", "\x01\x02\x03\x04\x05"} {
+		fakeTTS(t, 200, body, &got, &auth)
+		if _, err := awOpenAISpeech("Olá"); err == nil || !strings.Contains(err.Error(), "invalid PCM length") {
+			t.Errorf("%d-byte audio must be rejected, got %v", len(body), err)
+		}
+	}
+	fakeTTS(t, 200, "\x01\x02\x03\x04\x05\x06", &got, &auth)
+	if _, err := awOpenAISpeech("Olá"); err != nil {
+		t.Fatalf("one full three-sample group is valid: %v", err)
+	}
+}
+
+func TestSpeechModelDefaultsAndOverride(t *testing.T) {
+	var got, auth string
+	t.Setenv("OPENAI_KEY", "sk-test-secret-0001")
+	fakeTTS(t, 200, "\x01\x02\x03\x04\x05\x06", &got, &auth)
+	if _, err := awOpenAISpeech("Olá"); err != nil || !strings.Contains(got, `"model":"tts-1"`) {
+		t.Fatalf("default model: err=%v body=%s", err, got)
+	}
+	t.Setenv("AW_TTS_MODEL", "gpt-4o-mini-tts")
+	if _, err := awOpenAISpeech("Olá"); err != nil || !strings.Contains(got, `"model":"gpt-4o-mini-tts"`) {
+		t.Fatalf("AW_TTS_MODEL must override: err=%v body=%s", err, got)
+	}
+}
+
+type fakeStream struct {
+	sendErr  error
+	sendAt   int // fail the nth Send (1-based); 0 = never
+	sends    int
+	resp     []*vectorpb.ExternalAudioStreamResponse
+	recvErr  error
+	recvWait chan struct{}
+}
+
+func (f *fakeStream) Send(*vectorpb.ExternalAudioStreamRequest) error {
+	f.sends++
+	if f.sendAt != 0 && f.sends == f.sendAt {
+		return f.sendErr
+	}
+	return nil
+}
+func (f *fakeStream) CloseSend() error { return nil }
+func (f *fakeStream) Recv() (*vectorpb.ExternalAudioStreamResponse, error) {
+	if f.recvWait != nil {
+		<-f.recvWait
+	}
+	if len(f.resp) == 0 {
+		return nil, f.recvErr
+	}
+	m := f.resp[0]
+	f.resp = f.resp[1:]
+	return m, nil
+}
+
+func playbackMsg(complete bool) *vectorpb.ExternalAudioStreamResponse {
+	if complete {
+		return &vectorpb.ExternalAudioStreamResponse{AudioResponseType: &vectorpb.ExternalAudioStreamResponse_AudioStreamPlaybackComplete{
+			AudioStreamPlaybackComplete: &vectorpb.ExternalAudioStreamPlaybackComplete{}}}
+	}
+	return &vectorpb.ExternalAudioStreamResponse{AudioResponseType: &vectorpb.ExternalAudioStreamResponse_AudioStreamPlaybackFailyer{
+		AudioStreamPlaybackFailyer: &vectorpb.ExternalAudioStreamPlaybackFailure{}}}
+}
+
+func TestPlayPCMReportsRobotOutcome(t *testing.T) {
+	chunks := [][]byte{make([]byte, 1024), make([]byte, 1024)}
+	cases := []struct {
+		name    string
+		st      *fakeStream
+		wantErr string
+	}{
+		{"played", &fakeStream{resp: []*vectorpb.ExternalAudioStreamResponse{playbackMsg(true)}}, ""},
+		{"robot reports failure", &fakeStream{resp: []*vectorpb.ExternalAudioStreamResponse{playbackMsg(false)}}, "playback failure"},
+		{"chunk send fails", &fakeStream{sendAt: 2, sendErr: errors.New("rpc broken")}, "rpc broken"},
+		{"prepare send fails", &fakeStream{sendAt: 1, sendErr: errors.New("rpc broken")}, "prepare"},
+		{"stream ends with no verdict", &fakeStream{recvErr: io.EOF}, "before the robot confirmed"},
+		{"robot never answers", &fakeStream{recvWait: make(chan struct{})}, "no confirmation"},
+	}
+	for _, c := range cases {
+		err := awPlayPCM(c.st, chunks, 0, 50*time.Millisecond)
+		if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+			t.Errorf("%s: err=%v, want %q", c.name, err, c.wantErr)
+		}
 	}
 }

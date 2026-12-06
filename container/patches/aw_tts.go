@@ -14,6 +14,7 @@ package wirepod_ttr
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,6 +26,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/fforchino/vector-go-sdk/pkg/vector"
+	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
 	"github.com/kercre123/wire-pod/chipper/pkg/logger"
 )
 
@@ -33,9 +36,10 @@ const (
 	awTTSOpenAI = "openai"
 	awTTSAuto   = "auto"
 
-	awTTSTimeout    = 30 * time.Second
-	awTTSMaxInput   = 4096
-	awTTSDefaultURL = "https://api.openai.com/v1/audio/speech"
+	awTTSTimeout      = 30 * time.Second
+	awTTSMaxInput     = 4096
+	awTTSDefaultURL   = "https://api.openai.com/v1/audio/speech"
+	awTTSDefaultModel = "tts-1"
 )
 
 var awVoices = map[string]bool{"alloy": true, "onyx": true, "fable": true, "shimmer": true, "nova": true, "echo": true}
@@ -49,6 +53,14 @@ func awTTSMode() string {
 		return m
 	}
 	return awTTSAuto
+}
+
+// awTTSModel is the OpenAI speech model; AW_TTS_MODEL overrides the default when OpenAI retires it.
+func awTTSModel() string {
+	if m := strings.TrimSpace(os.Getenv("AW_TTS_MODEL")); m != "" {
+		return m
+	}
+	return awTTSDefaultModel
 }
 
 func awTTSVoice() string {
@@ -99,9 +111,10 @@ func awIsEnglish(text string) bool {
 		}
 	}
 	if foreign == 0 && en == 0 {
-		// Nothing recognisable: only a non-Latin script (CJK, Cyrillic, Arabic...) is certainly not English.
+		// Nothing recognisable ("Tudo bem."): the robot voice mangles anything but English, while OpenAI
+		// reads English fine, so any text with letters goes to OpenAI.
 		for _, r := range text {
-			if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
+			if unicode.IsLetter(r) {
 				return false
 			}
 		}
@@ -226,7 +239,7 @@ func awOpenAISpeech(input string) ([]byte, error) {
 		url = awTTSDefaultURL
 	}
 	body, _ := json.Marshal(map[string]any{
-		"model": "tts-1", "input": input, "voice": awTTSVoice(), "response_format": "pcm",
+		"model": awTTSModel(), "input": input, "voice": awTTSVoice(), "response_format": "pcm",
 	})
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
@@ -246,8 +259,9 @@ func awOpenAISpeech(input string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("openai tts: status=%d detail=%s", resp.StatusCode, awSnippet(data))
 	}
-	if len(data) < 2 {
-		return nil, fmt.Errorf("openai tts: status=%d empty audio", resp.StatusCode)
+	// The wire-pod resampler works on groups of three 16-bit samples and panics on shorter input.
+	if len(data) < 6 || len(data)%2 != 0 {
+		return nil, fmt.Errorf("openai tts: status=%d invalid PCM length: %d bytes", resp.StatusCode, len(data))
 	}
 	return data, nil
 }
@@ -280,4 +294,75 @@ func awTTSDone(engine string, err error) {
 		return
 	}
 	awTTSRecord(engine, "ok", nil)
+}
+
+// awAudioStream is the part of the robot's ExternalAudioStreamPlayback stream that awPlayPCM uses.
+type awAudioStream interface {
+	Send(*vectorpb.ExternalAudioStreamRequest) error
+	CloseSend() error
+	Recv() (*vectorpb.ExternalAudioStreamResponse, error)
+}
+
+// awPlayPCM streams 16 kHz chunks to the robot and waits for its verdict. Unlike the stock player it
+// returns send errors and the robot's playback failure, so awTTSDone only records a success when the
+// robot actually played the audio. pace is the delay between chunks.
+func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) error {
+	send := func(r *vectorpb.ExternalAudioStreamRequest) error { return st.Send(r) }
+	if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamPrepare{
+		AudioStreamPrepare: &vectorpb.ExternalAudioStreamPrepare{AudioFrameRate: 16000, AudioVolume: 100}}}); err != nil {
+		return fmt.Errorf("robot playback: prepare: %w", err)
+	}
+	for _, c := range chunks {
+		if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamChunk{
+			AudioStreamChunk: &vectorpb.ExternalAudioStreamChunk{AudioChunkSizeBytes: 1024, AudioChunkSamples: c}}}); err != nil {
+			return fmt.Errorf("robot playback: chunk: %w", err)
+		}
+		time.Sleep(pace)
+	}
+	if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamComplete{
+		AudioStreamComplete: &vectorpb.ExternalAudioStreamComplete{}}}); err != nil {
+		return fmt.Errorf("robot playback: complete: %w", err)
+	}
+	st.CloseSend()
+	done := make(chan error, 1)
+	go func() {
+		for {
+			m, err := st.Recv()
+			if m.GetAudioStreamPlaybackComplete() != nil {
+				done <- nil
+				return
+			}
+			if m.GetAudioStreamPlaybackFailyer() != nil {
+				done <- fmt.Errorf("robot reported audio playback failure")
+				return
+			}
+			if err != nil {
+				if err == io.EOF {
+					err = fmt.Errorf("stream closed before the robot confirmed playback")
+				}
+				done <- fmt.Errorf("robot playback: %w", err)
+				return
+			}
+		}
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(wait):
+		return fmt.Errorf("robot playback: no confirmation within %s", wait)
+	}
+}
+
+// awSpeakPCM plays 24 kHz PCM from OpenAI on the robot (aw patch, used instead of the stock player).
+func awSpeakPCM(robot *vector.Vector, speech []byte) error {
+	chunks := downsample24kTo16k(speech)
+	total := 0
+	for _, c := range chunks {
+		total += len(c)
+	}
+	st, err := robot.Conn.ExternalAudioStreamPlayback(context.Background())
+	if err != nil {
+		return err
+	}
+	return awPlayPCM(st, chunks, 25*time.Millisecond, pcmLength(make([]byte, total))+15*time.Second)
 }

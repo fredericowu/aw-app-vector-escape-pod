@@ -1,6 +1,8 @@
+diff --git a/pkg/wirepod/ttr/kgsim_cmds.go b/pkg/wirepod/ttr/kgsim_cmds.go
+index ec42622..67fe6e7 100644
 --- a/pkg/wirepod/ttr/kgsim_cmds.go
 +++ b/pkg/wirepod/ttr/kgsim_cmds.go
-@@ -287,9 +287,13 @@
+@@ -287,9 +287,13 @@ func DoSayText(input string, robot *vector.Vector) error {
  	// just before vector speaks
  	removeSpecialCharacters(input)
  
@@ -16,7 +18,7 @@
  	}
  	robot.Conn.SayText(
  		context.Background(),
-@@ -334,18 +338,27 @@
+@@ -334,18 +338,28 @@ func DoSayText_OpenAI(robot *vector.Vector, input string) error {
  	// } else {
  	// 	openaiVoice = getOpenAIVoice(vars.Config().Knowledge.OpenAIPrompt)
  	// }
@@ -37,6 +39,7 @@
 +		if speechBytes, err = awOpenAISpeech(input); err != nil {
 +			return err
 +		}
++		return awSpeakPCM(robot, speechBytes)
 +	} else {
 +		oc := openai.NewClient(vars.Config().Knowledge.Key)
 +		resp, err := oc.CreateSpeech(context.Background(), openai.CreateSpeechRequest{
