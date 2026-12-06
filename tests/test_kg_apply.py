@@ -55,7 +55,7 @@ def test_posts_custom_provider_config_and_never_logs_the_key(tmp_path):
 
 def test_manifest_contributes_a_fast_toolless_vector_agent_and_wires_env():
     (agent,) = M["contributes"]["agents"]["agents"]
-    assert agent["slug"] == "vector" and agent["model_slug"] == "openai-gpt-4-1-mini"
+    assert agent["slug"] == "vector" and agent["model_slug"] == "openai-gpt-5-4-mini"
     assert "agent_config_slug" not in agent  # no tools yet
     prompt = (ROOT / agent["system_prompt_file"]).read_text()
     assert "one or two short sentences" in prompt.lower()

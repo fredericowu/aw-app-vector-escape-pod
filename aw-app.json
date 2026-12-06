@@ -139,7 +139,7 @@
           "name": "Vector",
           "description": "Fast, terse voice persona for the Vector robot: one or two spoken sentences, no markdown.",
           "system_prompt_file": "prompts/vector-system-prompt.md",
-          "model_slug": "openai-gpt-4-1-mini",
+          "model_slug": "openai-gpt-5-4-mini",
           "group_slug": "vector-group",
           "icon": "bot"
         }
