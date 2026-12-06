@@ -235,3 +235,53 @@ def test_stopping_the_container_wins_over_a_pending_restart(tmp_path):
     proc.terminate()
     proc.wait(timeout=15)
     assert (tmp_path / "pod.log").read_text().split() == ["start"], "a stop must not relaunch the pod"
+
+
+def stt_env(tmp_path, **extra):
+    app, data = layout(tmp_path)
+    vosk, whisper = tmp_path / "chipper-vosk", tmp_path / "chipper-whisper"
+    vosk.write_text("#!/bin/sh\n"); whisper.write_text("#!/bin/sh\n")
+    vosk.chmod(0o755); whisper.chmod(0o755)
+    (app / "chipper" / "chipper").write_text("stock")
+    env = dict(os.environ, AW_APP_ROOT=str(app), WIREPOD_DATA_DIR=str(data), AW_MIRROR_INTERVAL="0.2",
+               AW_CHIPPER_VOSK=str(vosk), AW_CHIPPER_WHISPER=str(whisper))
+    env.pop("OPENAI_KEY", None)
+    env.pop("WIREPOD_STT_SERVICE", None)
+    env.update(extra)
+    r = subprocess.run(["bash", str(SCRIPT), "sh", "-c", 'echo "svc=$WIREPOD_STT_SERVICE"'], env=env,
+                       capture_output=True, text=True, timeout=20)
+    return r, app / "chipper" / "chipper", vosk, whisper
+
+
+def test_whisper_with_a_key_links_the_whisper_binary_and_never_logs_the_key(tmp_path):
+    r, live, _, whisper = stt_env(tmp_path, WIREPOD_STT_SERVICE="whisper", OPENAI_KEY="sk-secret-123")
+    assert r.returncode == 0 and "svc=whisper" in r.stdout
+    assert live.is_symlink() and live.resolve() == whisper.resolve()
+    assert "sk-secret-123" not in r.stdout + r.stderr
+
+
+def test_whisper_without_a_key_logs_an_error_and_falls_back_to_vosk(tmp_path):
+    r, live, vosk, _ = stt_env(tmp_path, WIREPOD_STT_SERVICE="whisper", OPENAI_KEY="")
+    assert r.returncode == 0 and "svc=vosk" in r.stdout
+    assert "ERROR" in r.stderr and "openai_api_key is empty" in r.stderr
+    assert live.resolve() == vosk.resolve()
+
+
+def test_whisper_without_the_binary_falls_back_to_vosk(tmp_path):
+    app, data = layout(tmp_path)
+    (app / "chipper" / "chipper").write_text("stock")
+    env = dict(os.environ, AW_APP_ROOT=str(app), WIREPOD_DATA_DIR=str(data), WIREPOD_STT_SERVICE="whisper",
+               OPENAI_KEY="k", AW_CHIPPER_WHISPER=str(tmp_path / "missing"), AW_CHIPPER_VOSK=str(tmp_path / "nope"))
+    r = subprocess.run(["bash", str(SCRIPT), "sh", "-c", 'echo "svc=$WIREPOD_STT_SERVICE"'], env=env,
+                       capture_output=True, text=True, timeout=20)
+    assert "svc=vosk" in r.stdout and "is missing" in r.stderr
+    assert (app / "chipper" / "chipper").read_text() == "stock"
+
+
+def test_switching_back_to_vosk_restores_the_vosk_binary(tmp_path):
+    r, live, vosk, whisper = stt_env(tmp_path, WIREPOD_STT_SERVICE="whisper", OPENAI_KEY="k")
+    assert live.resolve() == whisper.resolve()
+    env = dict(os.environ, AW_APP_ROOT=str(live.parent.parent), WIREPOD_DATA_DIR=str(tmp_path / "data"),
+               WIREPOD_STT_SERVICE="vosk", AW_CHIPPER_VOSK=str(vosk), AW_CHIPPER_WHISPER=str(whisper))
+    subprocess.run(["bash", str(SCRIPT), "true"], env=env, capture_output=True, text=True, timeout=20)
+    assert live.resolve() == vosk.resolve()

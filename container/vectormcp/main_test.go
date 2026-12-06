@@ -196,6 +196,8 @@ func (w *fakeWirePod) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(rw).Encode(w.settings)
 	case "/api/is_running":
 		rw.Write([]byte("true"))
+	case "/api/get_stt_info":
+		rw.Write([]byte(`{"provider":"whisper","language":"pt-BR"}`))
 	case "/api/get_kg_api":
 		rw.Write([]byte(`{"provider":"openai","key":"sk-****1234"}`))
 	case "/api/set_kg_api":
@@ -759,5 +761,30 @@ func TestReleaseAcknowledgmentEndsTheWaitWithoutTheTimeout(t *testing.T) {
 	}
 	if d := time.Since(start); d > 1500*time.Millisecond {
 		t.Fatalf("release was acknowledged but the call took %v", d)
+	}
+}
+
+func TestGetSTTReportsKeyPresenceAndLastErrorButNeverTheKey(t *testing.T) {
+	e := newEnv(t, false)
+	const secret = "sk-test-secret-value-1234"
+	t.Setenv("OPENAI_KEY", secret)
+	os.MkdirAll(e.app.StateDir, 0o755)
+	os.WriteFile(filepath.Join(e.app.StateDir, "stt-status.json"), []byte(`{"last_error":"openai non-200: status=401","errors":1,"ok":0}`), 0o600)
+	r := e.call(t, "wirepod_get_stt", map[string]any{})
+	if r.IsError {
+		t.Fatalf("unexpected error: %s", r.Content[0].Text)
+	}
+	out := r.Content[0].Text
+	for _, want := range []string{`"provider": "whisper"`, `"language": "pt-BR"`, `"openai_key_configured": true`, "status=401"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, secret) {
+		t.Fatal("the key leaked into wirepod_get_stt")
+	}
+	t.Setenv("OPENAI_KEY", "")
+	if out := e.call(t, "wirepod_get_stt", map[string]any{}).Content[0].Text; !strings.Contains(out, `"openai_key_configured": false`) {
+		t.Errorf("empty key must report false: %s", out)
 	}
 }

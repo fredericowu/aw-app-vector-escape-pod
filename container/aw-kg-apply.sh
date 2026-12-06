@@ -15,6 +15,7 @@
 # the option off really stops answers going to the workspace. Without a marker
 # the pod's own settings are never touched. A Knowledge Graph the user enabled
 # against a different endpoint is not overridden. The key is never logged.
+# AW_KG_INTENTGRAPH (default true) sets wire-pod's intentgraph flag on every apply.
 set -uo pipefail
 
 BASE="${AW_KG_BASE:-http://127.0.0.1:8080}"
@@ -24,6 +25,8 @@ MODEL="${AW_KG_MODEL:-agent/vector}"
 NAME="${AW_KG_ROBOT_NAME:-Vector}"
 KEY="${AW_KG_API_KEY:-}"
 WAIT="${AW_KG_WAIT:-180}"
+INTENTGRAPH="${AW_KG_INTENTGRAPH:-true}"
+case "${INTENTGRAPH}" in true | false) ;; *) INTENTGRAPH=true ;; esac
 
 if [ "${AW_KG_ENABLE:-}" = "true" ] && [ -z "${KEY}" ]; then
     echo "aw-kg-apply: AW_KG_ENABLE=true but agent_api_key is empty; skipping" >&2
@@ -60,8 +63,8 @@ if [ "${WANT}" = 1 ]; then
         echo "aw-kg-apply: Knowledge Graph already enabled by the user; not overriding" >&2
         exit 0
     fi
-    body=$(printf '{"enable":true,"provider":"custom","key":"%s","endpoint":"%s","model":"%s","robotName":"%s","commands_enable":false,"intentgraph":false,"save_chat":false}' \
-        "$(jstr "${KEY}")" "$(jstr "${ENDPOINT}")" "$(jstr "${MODEL}")" "$(jstr "${NAME}")")
+    body=$(printf '{"enable":true,"provider":"custom","key":"%s","endpoint":"%s","model":"%s","robotName":"%s","commands_enable":false,"intentgraph":%s,"save_chat":false}' \
+        "$(jstr "${KEY}")" "$(jstr "${ENDPOINT}")" "$(jstr "${MODEL}")" "$(jstr "${NAME}")" "${INTENTGRAPH}")
     if post "${body}"; then
         mkdir -p "$(dirname "${MARKER}")" && : >"${MARKER}"
         echo "aw-kg-apply: Knowledge Graph -> ${ENDPOINT} model ${MODEL}"

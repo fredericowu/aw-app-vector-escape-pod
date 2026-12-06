@@ -21,7 +21,24 @@ WORKDIR /src
 COPY vectormcp/ .
 RUN go vet ./... && go test ./... && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /vectormcp .
 
-FROM ghcr.io/kercre123/wire-pod@sha256:f26498353277ef910f947323cc9ee6bf8e5e748f3cd630f060aab4cdf7706310
+# The pinned upstream image, named once: the whisper stage reads its source and the final stage extends it.
+FROM ghcr.io/kercre123/wire-pod@sha256:f26498353277ef910f947323cc9ee6bf8e5e748f3cd630f060aab4cdf7706310 AS wirepod
+
+# whisper: the upstream chipper binary is compiled for vosk only (start.sh runs ./chipper whatever
+# STT_SERVICE says), so the OpenAI Whisper provider needs its own binary. Built from the source shipped
+# in the pinned image plus patches/whisper-stt.patch (logs and records every STT failure with context,
+# 30s request timeout, no key in logs, whisper accepted by the web UI's language step). Unlike the Go
+# helpers above this needs CGO (webrtcvad, libopus), so it builds on the TARGET platform: the arm64 leg
+# runs this one stage under QEMU (the release workflow already sets it up).
+FROM golang:1.25 AS whisper
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends libopus-dev pkg-config && rm -rf /var/lib/apt/lists/*
+COPY --from=wirepod /opt/wire-pod/chipper/ /src/
+COPY patches/whisper-stt.patch /tmp/whisper-stt.patch
+RUN git apply /tmp/whisper-stt.patch \
+    && CGO_ENABLED=1 go build -tags nolibopusfile -trimpath -ldflags="-s -w" -o /chipper-whisper ./cmd/experimental/whisper
+
+FROM wirepod
 
 LABEL org.opencontainers.image.source="https://github.com/fredericowu/aw-app-vector-escape-pod" \
       org.opencontainers.image.description="wire-pod (Vector Escape Pod) with config persistence fixes"
@@ -36,6 +53,10 @@ ADD --checksum=sha256:1214e5658f109a08de88898b7f982eff093e9451baceb2803826588120
 
 COPY --from=robotproxy /robotproxy /opt/aw/robotproxy
 COPY --from=vectormcp /vectormcp /opt/aw/vectormcp
+# Keep the stock (vosk) binary aside; the entrypoint links whichever the configured STT service needs
+# over /opt/wire-pod/chipper/chipper before the pod starts.
+RUN cp /opt/wire-pod/chipper/chipper /opt/aw/chipper-vosk
+COPY --from=whisper /chipper-whisper /opt/aw/chipper-whisper
 COPY aw-entrypoint.sh aw-kg-apply.sh /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh /usr/local/bin/aw-kg-apply.sh
 

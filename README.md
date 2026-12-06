@@ -169,7 +169,10 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `stt_language` | `en-US` | wire-pod `STT_LANGUAGE` |
+| `stt_language` | `en-US` | wire-pod `STT_LANGUAGE`, used on first setup and by vosk. Once set up, change it with `wirepod_set_stt` or the web UI |
+| `stt_service` | `vosk` | `vosk` (local, one language) or `whisper` (OpenAI Whisper API: English and Portuguese both work). Applied on every start, also on an already set-up pod |
+| `openai_api_key` | empty | secret; needed for `whisper`. Audio is sent to OpenAI. Empty key: the pod logs an error and falls back to vosk |
+| `kg_intentgraph` | `true` | wire-pod `intentgraph` when `agent_answers` is on; re-applied on every start |
 | `disable_mdns` | `true` | `false` only for a host-networked Linux container |
 | `timezone` | `UTC` | pod timezone |
 | `robot_ip` | empty | your Vector's real LAN IPv4; set it when the pod runs behind a VM or bridge (see below) |
@@ -221,3 +224,13 @@ a real Vector, a real LAN and the PIN on its screen.
 
 Releases follow the other `aw-app-*` repos: merge to `master`, `release.yml` bumps the version and
 opens the catalog sync PR in `aw-marketplace`.
+
+## Whisper speech recognition
+
+wire-pod's stock binary is built for vosk only, so `container/Dockerfile` builds a second binary
+(`/opt/aw/chipper-whisper`) from the pinned image's source plus `container/patches/whisper-stt.patch`; the
+entrypoint links the right one at start. The patch logs every STT failure (HTTP status, response snippet
+with keys redacted, empty transcript, timeout, decode error, panic) with language and duration, and records
+the last one in `/data/vectormcp/stt-status.json`. `wirepod_get_stt` reports service, language,
+`openai_key_configured` and that status, never the key. Switching back from `whisper` to `vosk` resets the
+language to `stt_language` (wire-pod behaviour on a service change).

@@ -251,8 +251,27 @@ func adminTools() []Tool {
 				// only when it matches, so send just the requested fields.
 				return post(ctx, a, "/api/set_kg_api", patch)
 			}},
-		getTool("wirepod_get_stt", "Speech-to-text language/service info. Example: {}.", "/api/get_stt_info"),
-		{"wirepod_set_stt", "Switch the speech-recognition language (downloads the model when missing; poll the reported status). Example: {\"language\":\"pt-BR\"}.",
+		{"wirepod_get_stt", "Speech-to-text service and language, whether an OpenAI key is configured (never the key), and for the whisper service the last STT error and success counters. Example: {}.",
+			schema(false, nil, nil),
+			func(ctx context.Context, a *App, _ Args) (*Result, error) {
+				b, err := a.wp(ctx, http.MethodGet, "/api/get_stt_info", nil, nil)
+				if err != nil {
+					return nil, err
+				}
+				out := map[string]any{}
+				if json.Unmarshal(b, &out) != nil {
+					out = map[string]any{"raw": strings.TrimSpace(string(b))}
+				}
+				out["openai_key_configured"] = os.Getenv("OPENAI_KEY") != ""
+				if sb, err := os.ReadFile(a.statePath("stt-status.json")); err == nil {
+					var st any
+					if json.Unmarshal(sb, &st) == nil {
+						out["whisper_status"] = st
+					}
+				}
+				return jsonResult(out), nil
+			}},
+		{"wirepod_set_stt", "Switch the speech-recognition language (vosk downloads the model when missing, poll the reported status; with the whisper service it only sets the language hint sent to OpenAI). The service itself is the app's stt_service setting. Example: {\"language\":\"pt-BR\"}.",
 			schema(false, []string{"language"}, map[string]any{"language": str("Language code, e.g. en-US, pt-BR")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
 				if args.Str("language") == "" {
