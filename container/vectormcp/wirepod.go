@@ -125,10 +125,24 @@ func (a *App) settingsJdoc(ctx context.Context, args Args) (map[string]any, erro
 	return m, nil
 }
 
-// writeSetting performs one wire-pod settings write and the mandatory resync, returning the fresh jdoc.
-func (a *App) writeSetting(ctx context.Context, args Args, path string, kv ...string) (map[string]any, error) {
-	if _, err := a.sdk(ctx, path, args, kv...); err != nil {
+// writeSettings changes robot settings and then resyncs wire-pod's jdoc cache, returning the fresh jdoc.
+//
+// The write goes straight to the robot's own /v1/update_settings (what wire-pod itself calls). wire-pod builds
+// that HTTPS client without proxy support, so behind a VM or bridge it dials the recorded NAT address, which is
+// the pod itself, and the write never reaches the robot. The resync still goes through wire-pod (gRPC, which
+// robotproxy does redirect): wire-pod is the jdocs server in escape pod mode, and a write that skips this can be
+// reverted by a stale cache.
+func (a *App) writeSettings(ctx context.Context, args Args, settings map[string]any) (map[string]any, error) {
+	r, err := a.pick(args.Str("serial"))
+	if err != nil {
 		return nil, err
 	}
-	return a.settingsJdoc(ctx, args)
+	if err := a.updateSettings(ctx, r, settings); err != nil {
+		return nil, err
+	}
+	jd, err := a.settingsJdoc(ctx, args)
+	if err != nil {
+		return nil, fmt.Errorf("settings were written but the wire-pod resync failed: %v", err)
+	}
+	return jd, nil
 }

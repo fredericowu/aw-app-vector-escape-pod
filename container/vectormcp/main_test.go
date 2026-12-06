@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,6 @@ import (
 
 	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -39,6 +39,10 @@ type fakeRobot struct {
 	said     []string
 	auth     string
 	released bool
+	updates  []string
+	updAuth  string
+	failUpd  bool
+	onUpdate func(map[string]any)
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -104,6 +108,28 @@ func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalIn
 		Status: uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_ON_CHARGER), HeadAngleRad: 0.5, TouchData: &vectorpb.TouchData{RawTouchValue: 7}}}}})
 }
 
+// ServeHTTP is the robot's HTTPS gateway (same port as gRPC), like the real robot's /v1/update_settings.
+func (f *fakeRobot) update(rw http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Settings map[string]any `json:"settings"`
+	}
+	json.NewDecoder(r.Body).Decode(&b)
+	f.mu.Lock()
+	f.updAuth = r.Header.Get("Authorization")
+	fail := f.failUpd
+	raw, _ := json.Marshal(b.Settings)
+	f.updates = append(f.updates, string(raw))
+	f.mu.Unlock()
+	if fail || r.URL.Path != "/v1/update_settings" {
+		http.Error(rw, "nope", 500)
+		return
+	}
+	if f.onUpdate != nil {
+		f.onUpdate(b.Settings)
+	}
+	rw.Write([]byte("{}"))
+}
+
 // fakeWirePod records every request and models the settings jdoc.
 type fakeWirePod struct {
 	mu       sync.Mutex
@@ -134,6 +160,12 @@ func (w *fakeWirePod) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api-sdk/cloud_intent":
+		if w.deadline {
+			rw.Write([]byte("error: rpc error: code = DeadlineExceeded desc = context deadline exceeded"))
+			return
+		}
+		rw.Write([]byte("done"))
 	case "/api-sdk/volume":
 		if w.deadline {
 			rw.Write([]byte("error: rpc error: code = DeadlineExceeded desc = context deadline exceeded"))
@@ -196,10 +228,17 @@ func newEnv(t *testing.T, paired bool) *env_ {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := grpc.NewServer(grpc.Creds(credentials.NewServerTLSFromCert(ptr(selfSigned(t)))))
-	vectorpb.RegisterExternalInterfaceServer(srv, e.robot)
-	go srv.Serve(lis)
-	t.Cleanup(srv.Stop)
+	gs := grpc.NewServer()
+	vectorpb.RegisterExternalInterfaceServer(gs, e.robot)
+	hsrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
+			gs.ServeHTTP(w, r)
+			return
+		}
+		e.robot.update(w, r)
+	}), TLSConfig: &tls.Config{Certificates: []tls.Certificate{selfSigned(t)}}}
+	go hsrv.ServeTLS(lis, "", "")
+	t.Cleanup(func() { hsrv.Close() })
 	hs := httptest.NewServer(e.wp)
 	t.Cleanup(hs.Close)
 
@@ -214,6 +253,16 @@ func newEnv(t *testing.T, paired bool) *env_ {
 	t.Setenv("VECTORMCP_WIREPOD", hs.URL)
 	t.Setenv("VECTORMCP_ROBOT_PORT", strings.Split(lis.Addr().String(), ":")[1])
 	t.Setenv("WIREPOD_ROBOT_IP", "127.0.0.1") // the recorded IP is a NAT address; the override must win
+	e.robot.onUpdate = func(s map[string]any) {
+		e.wp.mu.Lock()
+		defer e.wp.mu.Unlock()
+		for k, v := range s {
+			if f, ok := v.(float64); ok {
+				v = json.Number(strconv.Itoa(int(f)))
+			}
+			e.wp.settings[k] = v
+		}
+	}
 	e.app = NewApp()
 	return e
 }
@@ -332,8 +381,11 @@ func TestSettingsWriteIsFollowedByResync(t *testing.T) {
 		t.Fatal(r.Content[0].Text)
 	}
 	p := e.wp.paths()
-	if len(p) != 2 || p[0] != "/api-sdk/volume" || p[1] != "/api-sdk/get_sdk_settings" {
-		t.Fatalf("write must be followed by get_sdk_settings, got %v", p)
+	if len(p) != 1 || p[0] != "/api-sdk/get_sdk_settings" {
+		t.Fatalf("the write goes to the robot and must be followed by wire-pod's get_sdk_settings, got %v", p)
+	}
+	if len(e.robot.updates) != 1 || e.robot.updates[0] != `{"master_volume":2}` || e.robot.updAuth != "Bearer robot-guid" {
+		t.Fatalf("robot saw %v auth %q", e.robot.updates, e.robot.updAuth)
 	}
 	if !strings.Contains(r.Content[0].Text, `"master_volume": 2`) {
 		t.Fatal(r.Content[0].Text)
@@ -351,17 +403,20 @@ func TestInvalidArgsNeverReachWirePod(t *testing.T) {
 			t.Errorf("%v should be rejected", a)
 		}
 	}
-	if len(e.wp.paths()) != 0 {
-		t.Fatalf("wire-pod was called: %v", e.wp.paths())
+	if len(e.wp.paths()) != 0 || len(e.robot.updates) != 0 {
+		t.Fatalf("nothing may be called: wire-pod %v robot %v", e.wp.paths(), e.robot.updates)
 	}
 }
 
-func TestWirePodErrorBodyBecomesToolError(t *testing.T) {
+func TestRobotRefusingTheWriteBecomesToolError(t *testing.T) {
 	e := newEnv(t, true)
-	e.wp.failVol = true
+	e.robot.failUpd = true
 	r := e.call(t, "set_volume", map[string]any{"level": 1})
-	if !r.IsError || !strings.Contains(r.Content[0].Text, "bot not connected") {
-		t.Fatalf("an HTTP 200 'error:' body must surface as an error: %+v", r)
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "refused") {
+		t.Fatalf("%+v", r)
+	}
+	if contains(e.wp.paths(), "/api-sdk/get_sdk_settings") {
+		t.Fatal("no resync is needed when nothing changed")
 	}
 }
 
@@ -547,8 +602,8 @@ func TestSetSettingsValidatesEverythingBeforeWriting(t *testing.T) {
 	if !r.IsError {
 		t.Fatal("invalid button_wakeword must be rejected")
 	}
-	if p := e.wp.paths(); len(p) != 0 {
-		t.Fatalf("nothing may be written when any field is invalid, wire-pod saw %v", p)
+	if p := e.wp.paths(); len(p) != 0 || len(e.robot.updates) != 0 {
+		t.Fatalf("nothing may be written when any field is invalid, wire-pod saw %v robot %v", p, e.robot.updates)
 	}
 }
 
@@ -609,18 +664,18 @@ func TestStaleWirePodConnectionIsDroppedAndRetried(t *testing.T) {
 func TestOtherRPCErrorsAreNotReplayed(t *testing.T) {
 	e := newEnv(t, true)
 	e.wp.deadline = true
-	r := e.call(t, "set_volume", map[string]any{"level": 2})
+	r := e.call(t, "trigger_intent", map[string]any{"intent": "intent_system_sleep"})
 	if !r.IsError {
 		t.Fatal("expected an error")
 	}
 	n := 0
 	for _, p := range e.wp.paths() {
-		if p == "/api-sdk/volume" {
+		if p == "/api-sdk/cloud_intent" {
 			n++
 		}
 	}
 	if n != 1 || contains(e.wp.paths(), "/api-sdk/disconnect") {
-		t.Fatalf("a deadline error must not disconnect or replay the write: %v", e.wp.paths())
+		t.Fatalf("a deadline error must not disconnect or replay: %v", e.wp.paths())
 	}
 }
 
@@ -646,5 +701,21 @@ func TestConcurrentRecoveryDisconnectsOnce(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("expected exactly one disconnect for one stale connection, got %d", n)
+	}
+}
+
+func TestSetSettingsSendsOneUpdateWithAllFields(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "set_settings", map[string]any{"master_volume": 3, "time_zone": "UTC", "clock_24_hour": true, "button_wakeword": "alexa", "eye_color": "purple"})
+	if r.IsError {
+		t.Fatal(r.Content[0].Text)
+	}
+	if len(e.robot.updates) != 1 {
+		t.Fatalf("%v", e.robot.updates)
+	}
+	var got map[string]any
+	json.Unmarshal([]byte(e.robot.updates[0]), &got)
+	if got["master_volume"] != 3.0 || got["time_zone"] != "UTC" || got["clock_24_hour"] != true || got["button_wakeword"] != 1.0 || got["eye_color"] != 5.0 {
+		t.Fatalf("%v", got)
 	}
 }

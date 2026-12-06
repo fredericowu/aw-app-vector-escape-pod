@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,4 +226,28 @@ func (c *Conn) stopMotors() {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	c.StopAllMotors(ctx, &vectorpb.StopAllMotorsRequest{})
+}
+
+// updateSettings posts a partial RobotSettings object to the robot's own HTTPS API (the gRPC gateway on the
+// same port as the SDK), authenticated like the SDK: bearer = robot GUID, per-robot self-signed cert.
+func (a *App) updateSettings(ctx context.Context, r Robot, settings map[string]any) error {
+	body, err := json.Marshal(map[string]any{"update_settings": true, "settings": settings})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+net.JoinHostPort(r.IP, a.RobotPort)+"/v1/update_settings", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.GUID)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}).Do(req)
+	if err != nil {
+		return fmt.Errorf("cannot write settings to robot %s at %s: %v", r.Esn, r.IP, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("robot %s refused the settings update: HTTP %d", r.Esn, resp.StatusCode)
+	}
+	return nil
 }
