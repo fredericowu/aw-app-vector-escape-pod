@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -65,6 +66,8 @@ type App struct {
 	RobotPort string
 	HTTP      *http.Client
 	tools     map[string]Tool
+	recMu     sync.Mutex
+	recGen    map[string]int
 }
 
 func NewApp() *App {
@@ -78,6 +81,7 @@ func NewApp() *App {
 		RobotPort: env("VECTORMCP_ROBOT_PORT", "443"),
 		HTTP:      &http.Client{Timeout: 20 * time.Second},
 		tools:     map[string]Tool{},
+		recGen:    map[string]int{},
 	}
 	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools()} {
 		for _, t := range g {

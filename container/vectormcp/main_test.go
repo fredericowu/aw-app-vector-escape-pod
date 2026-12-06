@@ -110,6 +110,7 @@ type fakeWirePod struct {
 	log      []string
 	settings map[string]any
 	failVol  bool
+	deadline bool // volume writes fail with a non-closing RPC error
 	stale    bool // wire-pod's cached robot connection is closed until /api-sdk/disconnect
 }
 
@@ -134,6 +135,10 @@ func (w *fakeWirePod) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/api-sdk/volume":
+		if w.deadline {
+			rw.Write([]byte("error: rpc error: code = DeadlineExceeded desc = context deadline exceeded"))
+			return
+		}
 		if w.failVol {
 			rw.Write([]byte("error: bot not connected"))
 			return
@@ -598,5 +603,48 @@ func TestStaleWirePodConnectionIsDroppedAndRetried(t *testing.T) {
 	}
 	if p := e.wp.paths(); len(p) != 3 || p[1] != "/api-sdk/disconnect" {
 		t.Fatalf("expected get, disconnect, get; got %v", p)
+	}
+}
+
+func TestOtherRPCErrorsAreNotReplayed(t *testing.T) {
+	e := newEnv(t, true)
+	e.wp.deadline = true
+	r := e.call(t, "set_volume", map[string]any{"level": 2})
+	if !r.IsError {
+		t.Fatal("expected an error")
+	}
+	n := 0
+	for _, p := range e.wp.paths() {
+		if p == "/api-sdk/volume" {
+			n++
+		}
+	}
+	if n != 1 || contains(e.wp.paths(), "/api-sdk/disconnect") {
+		t.Fatalf("a deadline error must not disconnect or replay the write: %v", e.wp.paths())
+	}
+}
+
+func TestConcurrentRecoveryDisconnectsOnce(t *testing.T) {
+	e := newEnv(t, true)
+	e.wp.stale = true
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if r := e.call(t, "get_settings", nil); r.IsError {
+				t.Errorf("%s", r.Content[0].Text)
+			}
+		}()
+	}
+	wg.Wait()
+	n := 0
+	for _, p := range e.wp.paths() {
+		if p == "/api-sdk/disconnect" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("expected exactly one disconnect for one stale connection, got %d", n)
 	}
 }
