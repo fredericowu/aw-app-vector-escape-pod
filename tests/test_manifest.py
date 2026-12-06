@@ -96,3 +96,31 @@ def test_robot_ip_is_a_config_option_wired_to_the_entrypoint():
     assert M["runtime"]["env"]["WIREPOD_ROBOT_IP"] == "${config.robot_ip}"
     assert M["config_schema"]["properties"]["robot_ip"]["default"] == ""
     assert "WIREPOD_ROBOT_IP" in (ROOT / "container" / "aw-entrypoint.sh").read_text()
+
+
+def test_mcp_server_is_contributed_and_every_tool_is_listed():
+    mcp = json.loads((ROOT / "mcp.json").read_text())["mcpServers"]["vector"]
+    assert mcp["type"] == "http" and mcp["url"] == "http://aw-app-vector-escape-pod:8765/mcp"
+    assert "${" not in json.dumps(mcp)  # static, no credential
+    provides = M["contributes"]["mcp"]["provides"]
+    src = "".join((ROOT / "container" / "vectormcp" / f).read_text() for f in ("tools_status.go", "tools_robot.go", "tools_admin.go"))
+    declared = set(re.findall(r'\{"([a-z_]+)", "', src)) | set(re.findall(r'(?:setOne|getTool)\("([a-z_]+)"', src))
+    declared -= {"default_location", "face_id", "id", "left_mmps", "locale", "name", "number", "serial", "time_zone"}
+    assert set(provides) == declared and len(provides) == len(set(provides)) >= 55
+    assert M["runtime"]["env"]["VECTORMCP_PORT"] == "8765"
+    # the MCP port must never be published
+    assert all(p["container"] != 8765 for p in M["runtime"]["publish"])
+    assert any(s["id"] == "aw-vector" for s in M["contributes"]["skills"])
+
+
+def test_readme_tool_table_lists_every_tool():
+    readme = (ROOT / "README.md").read_text()
+    for t in M["contributes"]["mcp"]["provides"]:
+        assert "`%s`" % t in readme, t
+
+
+def test_image_ships_the_sidecar_and_the_sdk_is_pinned_to_wirepods():
+    df = (ROOT / "container" / "Dockerfile").read_text()
+    assert "AS vectormcp" in df and "/opt/aw/vectormcp" in df and "go test" in df
+    gomod = (ROOT / "container" / "vectormcp" / "go.mod").read_text()
+    assert "fforchino/vector-go-sdk v0.0.0-20231108155304-62168f3595d6" in gomod

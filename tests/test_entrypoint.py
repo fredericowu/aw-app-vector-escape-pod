@@ -173,3 +173,65 @@ def test_proxy_that_never_listens_is_not_exported_and_the_failure_is_reported(tm
                 HTTPS_PROXY="http://egress.example:3128")
     assert "[http://egress.example:3128]" in r.stdout
     assert "NOT active" in r.stderr and "redirected" not in r.stdout
+
+
+def fake_mcp(tmp_path):
+    """Stand-in for vectormcp: records the env it started with (proves it predates the proxy export)."""
+    bin_ = tmp_path / "vectormcp"
+    bin_.write_text('#!/bin/sh\necho "port=$VECTORMCP_PORT proxy=[$HTTPS_PROXY]" >> %s/mcp.log\nexec sleep 30\n' % tmp_path)
+    bin_.chmod(0o755)
+    return bin_
+
+
+def test_mcp_sidecar_is_started_without_the_robot_proxy_in_its_env(tmp_path):
+    app, data = layout(tmp_path)
+    r = run_env(app, data, ["sleep", "1"], WIREPOD_ROBOT_IP="192.168.1.50", AW_VECTORMCP=str(fake_mcp(tmp_path)),
+                AW_ROBOTPROXY=str(fake_proxy(tmp_path)), AW_ROBOTPROXY_PORT=str(free_port()), HTTPS_PROXY="")
+    assert r.returncode == 0
+    assert "port=8765 proxy=[]" in (tmp_path / "mcp.log").read_text()
+
+
+def test_a_missing_sidecar_binary_does_not_stop_the_pod(tmp_path):
+    app, data = layout(tmp_path)
+    r = run_env(app, data, ["true"], AW_VECTORMCP=str(tmp_path / "nope"))
+    assert r.returncode == 0
+
+
+def test_restart_flag_relaunches_the_pod_in_place_and_the_sidecar_survives(tmp_path):
+    app, data = layout(tmp_path)
+    flag = data / "vectormcp" / "restart-wirepod"
+    # the "pod": log a start, drop the flag on the first run (as the wirepod_restart tool does), then idle
+    pod = tmp_path / "pod.sh"
+    pod.write_text('#!/bin/sh\necho start >> %s/pod.log\n[ "$(wc -l < %s/pod.log)" = 1 ] && touch %s\nsleep 8\n' % (tmp_path, tmp_path, flag))
+    pod.chmod(0o755)
+    env = dict(os.environ, AW_APP_ROOT=str(app), WIREPOD_DATA_DIR=str(data), AW_MIRROR_INTERVAL="0.2",
+               AW_VECTORMCP=str(fake_mcp(tmp_path)))
+    proc = subprocess.Popen(["bash", str(SCRIPT), str(pod)], env=env)
+    try:
+        for _ in range(60):
+            log = tmp_path / "pod.log"
+            if log.exists() and len(log.read_text().split()) >= 2:
+                break
+            time.sleep(0.25)
+        assert len((tmp_path / "pod.log").read_text().split()) == 2, "pod was not relaunched"
+        assert not flag.exists(), "flag must be consumed"
+        assert proc.poll() is None, "the container (entrypoint) must keep running"
+        assert (tmp_path / "mcp.log").read_text().count("port=") == 1, "sidecar must not restart with the pod"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=15)
+
+
+def test_stopping_the_container_wins_over_a_pending_restart(tmp_path):
+    app, data = layout(tmp_path)
+    flag = data / "vectormcp" / "restart-wirepod"
+    pod = tmp_path / "pod.sh"
+    pod.write_text('#!/bin/sh\necho start >> %s/pod.log\nexec sleep 30\n' % tmp_path)
+    pod.chmod(0o755)
+    env = dict(os.environ, AW_APP_ROOT=str(app), WIREPOD_DATA_DIR=str(data), AW_MIRROR_INTERVAL="60")
+    proc = subprocess.Popen(["bash", str(SCRIPT), str(pod)], env=env)
+    time.sleep(1.0)
+    flag.write_text("1")
+    proc.terminate()
+    proc.wait(timeout=15)
+    assert (tmp_path / "pod.log").read_text().split() == ["start"], "a stop must not relaunch the pod"

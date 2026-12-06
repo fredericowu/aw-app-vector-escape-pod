@@ -26,6 +26,85 @@ You get:
   resolve to the machine hosting the pod, which is the one thing a container cannot always do for
   itself.
 
+## Agent tools (MCP)
+
+The app contributes an MCP server, key `vector`, so any agent in the workspace can drive the robot. Tools reach
+the agent as `aw__vector__<tool>` through the workspace's MCP gateway. It is a small Go sidecar
+(`container/vectormcp`) inside the pod container, on **unpublished** port 8765 (reachable by name on the
+workspace network only, like the other app MCP servers; it has no auth of its own, so never publish it).
+
+- Robot actions (speech, motion, camera, sensors) go **direct over gRPC** to the robot with `vector-go-sdk`
+  pinned to the version wire-pod itself uses. Credentials are wire-pod's own files in the data volume
+  (`chipper/jdocs/botSdkInfo.json`), read-only. Each action acquires behavior control, acts and releases it.
+- Everything wire-pod owns (settings, intents, config, logs) goes through wire-pod's HTTP API on `127.0.0.1:8080`.
+  Every settings write is followed by `/api-sdk/get_sdk_settings`, which resyncs wire-pod's jdoc cache (wire-pod
+  is the jdocs server, so a write that skips this can be reverted).
+- With no robot paired every robot tool answers `no robot paired with this pod`.
+
+Not offered: Bluetooth pairing/activation (browser Web Bluetooth only), factory reset/wipe (not in the SDK),
+host announcer status (a container cannot see the host's launchd; `pod_health` reports last robot contact),
+SSH-only data such as uptime and reboot, distance units (wire-pod does not expose them).
+
+| Group | Tool | What it does |
+|---|---|---|
+| Status and host | `pod_health` | wire-pod up?, listeners 80/443/8084/8080, robotproxy, robot_ip config, last robot contact |
+|  | `list_robots` | Paired robots: serial, name, recorded and effective IP |
+|  | `robot_connection_test` | TCP 443 + direct gRPC + wire-pod conn test; names the NAT failure |
+|  | `get_status` | Online, firmware, battery, charger, picked up, cliff, touch, head/lift, pose |
+|  | `get_battery` | Level, volts, charging, on charger |
+|  | `get_sensors` | Touch, proximity, cliff/held flags, accel, gyro, wheel speeds |
+|  | `get_lifetime_stats` | Lifetime statistics jdoc |
+| Settings | `get_settings` | Whole RobotSettings jdoc (via wire-pod, refreshes its cache) |
+|  | `set_settings` | Partial update: volume, eye color/hue, locale, location, time zone, 24h clock, Fahrenheit, wake button |
+|  | `set_volume` | Master volume 0-5 |
+|  | `mute` | Volume 0, remembers the previous level |
+|  | `unmute` | Restore the remembered level |
+|  | `set_eye_color` | Preset 0-6 or a color name |
+|  | `set_location` | Default weather location |
+|  | `set_timezone` | IANA time zone |
+| Speech and audio | `say_text` | Speak text (split above 600 chars), takes behavior control |
+|  | `play_audio` | Play a base64 WAV (resampled to 8 kHz mono) |
+|  | `list_animations` | Animation names, with filter |
+|  | `play_animation` | Play a named animation |
+|  | `play_animation_trigger` | Play an animation by trigger name |
+| Motion and behavior | `drive_wheels` | Wheel speeds (cap 150 mm/s) for a mandatory duration, auto-stop |
+|  | `drive_straight` | Straight line, cap 1000 mm |
+|  | `turn_in_place` | Turn by degrees |
+|  | `set_head_angle` | -22..45 degrees |
+|  | `set_lift_height` | 32..92 mm |
+|  | `go_to_charger` | Dock on the charger |
+|  | `leave_charger` | Drive off the charger |
+|  | `stop` | Zero motors and release control |
+|  | `trigger_intent` | Fire a wire-pod/Vector cloud intent by name |
+|  | `trigger_wake_word` | Fake the button press (dev/OSKR robots only) |
+| Perception | `take_photo` | Live camera frame as an image (also saved under /images) |
+|  | `list_photos` | Photos stored on the robot |
+|  | `get_photo` | One stored photo as an image |
+|  | `delete_photo` | Delete a photo (confirm=true) |
+|  | `list_faces` | Learned faces |
+|  | `rename_face` | Rename a face |
+|  | `delete_face` | Forget a face (confirm=true) |
+|  | `enroll_face` | Learn the next face seen |
+|  | `set_mirror_mode` | Camera on the face on/off |
+| wire-pod admin | `wirepod_get_config` | Whole config, keys masked |
+|  | `wirepod_get_weather` / `wirepod_set_weather` | Weather provider and key (key never echoed) |
+|  | `wirepod_get_knowledge_graph` / `wirepod_set_knowledge_graph` | LLM / knowledge-graph endpoint config (key masked) |
+|  | `wirepod_get_stt` / `wirepod_set_stt` | Speech language; reports model download status |
+|  | `wirepod_list_intents` / `wirepod_add_intent` / `wirepod_edit_intent` | Custom intents CRUD |
+|  | `wirepod_remove_intent` | Delete an intent (confirm=true) |
+|  | `wirepod_logs` | Tail the log (debug flag) |
+|  | `wirepod_version` | Installed vs latest (needs internet) |
+|  | `wirepod_clear_chats` | Clear remembered LLM chats |
+|  | `wirepod_set_bot_name` | Display name for a robot |
+|  | `wirepod_disconnect_robot` | Drop wire-pod's live connection (pairing untouched) |
+| Destructive (typed confirmation, never a boolean) | `wirepod_restart` | Restart wire-pod in place. confirm = `RESTART WIREPOD` |
+|  | `wirepod_delete_bot` | Unpair AND remove the session cert. confirm = the robot serial |
+|  | `wirepod_regenerate_certs` | Breaks every paired robot. confirm = `REGENERATE CERTS` |
+
+Weather and LLM keys are passed as tool arguments by the calling agent (the pod cannot read the workspace secret
+store); they are masked in tool output and never logged, but they do appear in the caller's transcript.
+Examples use `192.168.1.50`; nothing installation-specific is committed.
+
 ## Why there is an announcer
 
 A Vector finds its server by the mDNS name **`escapepod.local`**. If the robot cannot resolve it, it

@@ -49,6 +49,21 @@ if [ -f "${VIC_SRC}" ] && [ ! -s "${DATA_ROOT}/vector-cloud/build/vic-cloud" ]; 
         && mv "${DATA_ROOT}/vector-cloud/build/vic-cloud.aw-tmp" "${DATA_ROOT}/vector-cloud/build/vic-cloud"
 fi
 
+# 3b. MCP sidecar. vectormcp serves the agent tools (MCP over HTTP on VECTORMCP_PORT, unpublished: only
+#    the workspace network reaches it). Supervised restart loop like the proxy above, and started BEFORE
+#    HTTPS_PROXY is exported below so it never inherits the robot redirect (it dials the robot itself).
+MCP_BIN="${AW_VECTORMCP:-/opt/aw/vectormcp}"
+RESTART_FLAG="${DATA_ROOT}/vectormcp/restart-wirepod"
+mkdir -p "${DATA_ROOT}/vectormcp"
+rm -f "${RESTART_FLAG}"
+if [ -x "${MCP_BIN}" ]; then
+    ( while :; do
+        VECTORMCP_PORT="${VECTORMCP_PORT:-8765}" "${MCP_BIN}" || true
+        sleep 1
+      done ) &
+    mcp_loop=$!
+fi
+
 # 4. Robot seen as the pod itself. Behind a VM or bridge (macOS podman machine, rootless
 #    bridge) every inbound connection arrives with the POD'S OWN address as its source, so
 #    wire-pod records the robot under that address and dials itself for SDK calls
@@ -102,22 +117,41 @@ mirror_back
 # Run the pod as a supervised child instead of exec so a final mirror happens
 # when it exits or is stopped (a write made just before `podman stop` or a crash
 # would otherwise fall between two polls). SIGTERM/SIGINT are forwarded.
-"$@" &
-child=$!
+# The wirepod_restart MCP tool drops RESTART_FLAG; the watcher then stops the child and the loop
+# below relaunches it in place (the container, and so the MCP sidecar, keep running).
+stopping=0
+launch() {
+    "$@" &
+    child=$!
+    ( while kill -0 "${child}" 2>/dev/null; do
+        sleep "${INTERVAL}"; mirror_back || true
+        [ -f "${RESTART_FLAG}" ] && kill -TERM "${child}" 2>/dev/null
+      done ) >/dev/null 2>&1 &
+    watcher=$!
+}
+launch "$@"
 # 5. Answer through the workspace agent (no-op unless AW_KG_ENABLE=true).
 "${AW_KG_APPLY:-/usr/local/bin/aw-kg-apply.sh}" &
-( while kill -0 "${child}" 2>/dev/null; do sleep "${INTERVAL}"; mirror_back || true; done ) >/dev/null 2>&1 &
-watcher=$!
 forward() { kill -"$1" "${child}" 2>/dev/null || true; }
-trap 'forward TERM' TERM
-trap 'forward INT' INT
+trap 'stopping=1; forward TERM' TERM
+trap 'stopping=1; forward INT' INT
 status=0
 while :; do
     wait "${child}" && status=0 || status=$?
     # A forwarded signal interrupts `wait` (status > 128) while the child is still alive.
-    kill -0 "${child}" 2>/dev/null || break
+    kill -0 "${child}" 2>/dev/null && continue
+    if [ "${stopping}" = 0 ] && [ -f "${RESTART_FLAG}" ]; then
+        rm -f "${RESTART_FLAG}"
+        kill "${watcher}" 2>/dev/null || true
+        mirror_back || true
+        echo "aw-entrypoint: restarting wire-pod on request"
+        launch "$@"
+        continue
+    fi
+    break
 done
 kill "${watcher}" 2>/dev/null || true
 [ -n "${proxy_loop:-}" ] && { pkill -P "${proxy_loop}" 2>/dev/null; kill "${proxy_loop}" 2>/dev/null; } || true
+[ -n "${mcp_loop:-}" ] && { pkill -P "${mcp_loop}" 2>/dev/null; kill "${mcp_loop}" 2>/dev/null; } || true
 mirror_back || true
 exit "${status}"

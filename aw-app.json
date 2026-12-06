@@ -50,7 +50,8 @@
       "AW_KG_ENDPOINT": "${config.agent_endpoint}",
       "AW_KG_API_KEY": "${config.agent_api_key}",
       "AW_KG_MODEL": "${config.agent_model}",
-      "AW_KG_ROBOT_NAME": "${config.robot_name}"
+      "AW_KG_ROBOT_NAME": "${config.robot_name}",
+      "VECTORMCP_PORT": "8765"
     },
     "volumes": [
       {
@@ -114,6 +115,11 @@
         "id": "aw-vector-escape-pod",
         "path": "skills/aw-vector-escape-pod/SKILL.md",
         "description": "Activate and troubleshoot a Vector robot with the Escape Pod app: the escapepod.local name, the host-side announcer, ports and the pairing flow."
+      },
+      {
+        "id": "aw-vector",
+        "path": "skills/aw-vector/SKILL.md",
+        "description": "Drive a paired Vector robot from an agent through the vector MCP tools (aw__vector__*): speech, motion, camera, settings, sensors and wire-pod admin, with the safety rules and what is deliberately not offered."
       }
     ],
     "nav": [
@@ -143,6 +149,69 @@
           "group_slug": "vector-group",
           "icon": "bot"
         }
+      ]
+    },
+    "mcp": {
+      "reload_on_save": true,
+      "provides": [
+        "delete_face",
+        "delete_photo",
+        "drive_straight",
+        "drive_wheels",
+        "enroll_face",
+        "get_battery",
+        "get_lifetime_stats",
+        "get_photo",
+        "get_sensors",
+        "get_settings",
+        "get_status",
+        "go_to_charger",
+        "leave_charger",
+        "list_animations",
+        "list_faces",
+        "list_photos",
+        "list_robots",
+        "mute",
+        "play_animation",
+        "play_animation_trigger",
+        "play_audio",
+        "pod_health",
+        "rename_face",
+        "robot_connection_test",
+        "say_text",
+        "set_eye_color",
+        "set_head_angle",
+        "set_lift_height",
+        "set_location",
+        "set_mirror_mode",
+        "set_settings",
+        "set_timezone",
+        "set_volume",
+        "stop",
+        "take_photo",
+        "trigger_intent",
+        "trigger_wake_word",
+        "turn_in_place",
+        "unmute",
+        "wirepod_add_intent",
+        "wirepod_clear_chats",
+        "wirepod_delete_bot",
+        "wirepod_disconnect_robot",
+        "wirepod_edit_intent",
+        "wirepod_get_config",
+        "wirepod_get_knowledge_graph",
+        "wirepod_get_stt",
+        "wirepod_get_weather",
+        "wirepod_list_intents",
+        "wirepod_logs",
+        "wirepod_regenerate_certs",
+        "wirepod_remove_intent",
+        "wirepod_restart",
+        "wirepod_set_bot_name",
+        "wirepod_set_knowledge_graph",
+        "wirepod_set_stt",
+        "wirepod_set_weather",
+        "wirepod_version"
       ]
     }
   },
@@ -214,6 +283,15 @@
     },
     "required": []
   },
-  "dependencies": {},
+  "dependencies": {
+    "apps": [
+      {
+        "id": "mcp-gateway",
+        "version": ">=0.1.0",
+        "required": false,
+        "reason": "This app ships a static mcp.json (the 'vector' server) that MCP Gateway discovers and merges; without the gateway no agent can reach the robot tools."
+      }
+    ]
+  },
   "migrations": {}
 }

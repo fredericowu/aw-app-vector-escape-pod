@@ -1,0 +1,218 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+)
+
+const noRobot = "no robot paired with this pod (pair one in the Vector Escape Pod window first; pairing is browser-only)"
+
+// botInfo mirrors wire-pod's jdocs/botSdkInfo.json (read-only here).
+type botInfo struct {
+	GlobalGUID string `json:"global_guid"`
+	Robots     []struct {
+		Esn       string `json:"esn"`
+		IPAddress string `json:"ip_address"`
+		GUID      string `json:"guid"`
+		Activated bool   `json:"activated"`
+		Name      string `json:"name"`
+	} `json:"robots"`
+}
+
+// Robot is one resolved target: its serial, the address we dial and the bearer token.
+type Robot struct {
+	Esn, RecordedIP, IP, GUID, Name string
+}
+
+func (a *App) robots() ([]Robot, error) {
+	b, err := os.ReadFile(filepath.Join(a.DataDir, "chipper", "jdocs", "botSdkInfo.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("%s", noRobot)
+		}
+		return nil, fmt.Errorf("cannot read wire-pod bot info: %v", err)
+	}
+	var bi botInfo
+	if err := json.Unmarshal(b, &bi); err != nil {
+		return nil, fmt.Errorf("wire-pod bot info is not valid JSON: %v", err)
+	}
+	var out []Robot
+	for _, r := range bi.Robots {
+		guid := r.GUID
+		if guid == "" {
+			guid = bi.GlobalGUID
+		}
+		ip := r.IPAddress
+		if a.RobotIP != "" {
+			ip = a.RobotIP
+		}
+		out = append(out, Robot{Esn: r.Esn, RecordedIP: r.IPAddress, IP: ip, GUID: guid, Name: r.Name})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s", noRobot)
+	}
+	return out, nil
+}
+
+// pick resolves the target robot: the named serial, or the only one.
+func (a *App) pick(serial string) (Robot, error) {
+	rs, err := a.robots()
+	if err != nil {
+		return Robot{}, err
+	}
+	if serial == "" {
+		if len(rs) == 1 {
+			return rs[0], nil
+		}
+		var ids []string
+		for _, r := range rs {
+			ids = append(ids, r.Esn)
+		}
+		return Robot{}, fmt.Errorf("several robots are paired (%s); pass serial", strings.Join(ids, ", "))
+	}
+	for _, r := range rs {
+		if strings.EqualFold(r.Esn, serial) {
+			return r, nil
+		}
+	}
+	return Robot{}, fmt.Errorf("serial %q is not paired with this pod", serial)
+}
+
+type bearer string
+
+func (b bearer) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer " + string(b)}, nil
+}
+func (bearer) RequireTransportSecurity() bool { return true }
+
+// Conn is a short-lived gRPC connection to one robot.
+type Conn struct {
+	vectorpb.ExternalInterfaceClient
+	cc    *grpc.ClientConn
+	Robot Robot
+}
+
+func (c *Conn) Close() { c.cc.Close() }
+
+// dial opens a connection to the robot. The robot's cert is self-signed per robot, exactly as wire-pod
+// treats it, so verification is skipped; the bearer token is what authenticates us to the robot.
+func (a *App) dial(ctx context.Context, serial string) (*Conn, error) {
+	r, err := a.pick(serial)
+	if err != nil {
+		return nil, err
+	}
+	dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cc, err := grpc.DialContext(dctx, net.JoinHostPort(r.IP, a.RobotPort),
+		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{InsecureSkipVerify: true})),
+		grpc.WithPerRPCCredentials(bearer(r.GUID)), grpc.WithBlock())
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach robot %s at %s:%s: %v (behind a VM or bridge set the app's robot_ip config)", r.Esn, r.IP, a.RobotPort, err)
+	}
+	return &Conn{ExternalInterfaceClient: vectorpb.NewExternalInterfaceClient(cc), cc: cc, Robot: r}, nil
+}
+
+// withConn dials, runs fn and closes.
+func (a *App) withConn(ctx context.Context, args Args, fn func(*Conn) (*Result, error)) (*Result, error) {
+	c, err := a.dial(ctx, args.Str("serial"))
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	return fn(c)
+}
+
+// withControl acquires behavior control, runs fn, then always releases it. Motion, speech and animation
+// RPCs do nothing without control. If another controller (wire-pod's UI) holds it, we say so.
+func (a *App) withControl(ctx context.Context, args Args, fn func(context.Context, *Conn) (*Result, error)) (*Result, error) {
+	return a.withConn(ctx, args, func(c *Conn) (*Result, error) {
+		sctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		st, err := c.BehaviorControl(sctx)
+		if err != nil {
+			return nil, fmt.Errorf("behavior control stream: %v", err)
+		}
+		if err := st.Send(&vectorpb.BehaviorControlRequest{RequestType: &vectorpb.BehaviorControlRequest_ControlRequest{
+			ControlRequest: &vectorpb.ControlRequest{Priority: vectorpb.ControlRequest_OVERRIDE_BEHAVIORS}}}); err != nil {
+			return nil, fmt.Errorf("behavior control request: %v", err)
+		}
+		granted := make(chan error, 1)
+		go func() {
+			for {
+				m, err := st.Recv()
+				if err != nil {
+					select {
+					case granted <- err:
+					default:
+					}
+					return
+				}
+				if m.GetControlGrantedResponse() != nil {
+					select {
+					case granted <- nil:
+					default:
+					}
+				}
+			}
+		}()
+		select {
+		case err := <-granted:
+			if err != nil {
+				return nil, fmt.Errorf("behavior control not granted: %v", err)
+			}
+		case <-time.After(6 * time.Second):
+			return nil, fmt.Errorf("behavior control not granted within 6s; another controller (the wire-pod UI?) may hold it")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		defer func() {
+			st.Send(&vectorpb.BehaviorControlRequest{RequestType: &vectorpb.BehaviorControlRequest_ControlRelease{
+				ControlRelease: &vectorpb.ControlRelease{}}})
+			st.CloseSend()
+		}()
+		return fn(ctx, c)
+	})
+}
+
+// robotState reads one RobotState event from the event stream.
+func robotState(ctx context.Context, c *Conn) (*vectorpb.RobotState, error) {
+	sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	st, err := c.EventStream(sctx, &vectorpb.EventRequest{ListType: &vectorpb.EventRequest_WhiteList{
+		WhiteList: &vectorpb.FilterList{List: []string{"robot_state"}}}})
+	if err != nil {
+		return nil, err
+	}
+	for {
+		ev, err := st.Recv()
+		if err != nil {
+			return nil, fmt.Errorf("no robot_state event: %v", err)
+		}
+		if rs := ev.GetEvent().GetRobotState(); rs != nil {
+			return rs, nil
+		}
+	}
+}
+
+func statusBits(s uint32) map[string]bool {
+	f := func(b vectorpb.RobotStatus) bool { return s&uint32(b) != 0 }
+	return map[string]bool{
+		"moving": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_MOVING), "picked_up": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_PICKED_UP),
+		"button_pressed": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_BUTTON_PRESSED), "falling": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_FALLING),
+		"animating": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_ANIMATING), "on_charger": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_ON_CHARGER),
+		"charging": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_CHARGING), "cliff_detected": f(vectorpb.RobotStatus_ROBOT_STATUS_CLIFF_DETECTED),
+		"wheels_moving": f(vectorpb.RobotStatus_ROBOT_STATUS_ARE_WHEELS_MOVING), "being_held": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_BEING_HELD),
+		"motion_detected": f(vectorpb.RobotStatus_ROBOT_STATUS_IS_MOTION_DETECTED), "calm_power_mode": f(vectorpb.RobotStatus_ROBOT_STATUS_CALM_POWER_MODE),
+	}
+}
