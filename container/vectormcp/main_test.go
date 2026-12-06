@@ -40,6 +40,7 @@ type fakeRobot struct {
 	auth     string
 	released bool
 	updates  []string
+	holdOpen bool
 	updAuth  string
 	failUpd  bool
 	updBody  string // optional HTTP 200 body to answer instead of {}
@@ -83,6 +84,11 @@ func (f *fakeRobot) BehaviorControl(st vectorpb.ExternalInterface_BehaviorContro
 			f.mu.Lock()
 			f.released = true
 			f.mu.Unlock()
+			if f.holdOpen { // acknowledge like the robot does, but keep the response stream open
+				st.Send(&vectorpb.BehaviorControlResponse{ResponseType: &vectorpb.BehaviorControlResponse_ControlLostEvent{ControlLostEvent: &vectorpb.ControlLostResponse{}}})
+				<-st.Context().Done()
+				return nil
+			}
 		}
 	}
 }
@@ -351,7 +357,6 @@ func TestSayTextAcquiresAndReleasesControl(t *testing.T) {
 	if r.IsError {
 		t.Fatal(r.Content[0].Text)
 	}
-	time.Sleep(100 * time.Millisecond)
 	if len(e.robot.said) != 1 || e.robot.said[0] != "Hello" || !e.robot.has("control") {
 		t.Fatalf("robot saw %+v", e.robot.calls)
 	}
@@ -741,5 +746,17 @@ func TestRobotRejectionInA200BodyIsAnError(t *testing.T) {
 	e.robot.updBody = `{"status":{"code":"OK"},"code":"SETTINGS_ACCEPTED"}`
 	if r := e.call(t, "set_volume", map[string]any{"level": 1}); r.IsError {
 		t.Fatalf("an accepted update must succeed: %s", r.Content[0].Text)
+	}
+}
+
+func TestReleaseAcknowledgmentEndsTheWaitWithoutTheTimeout(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.holdOpen = true
+	start := time.Now()
+	if r := e.call(t, "say_text", map[string]any{"text": "hi"}); r.IsError {
+		t.Fatal(r.Content[0].Text)
+	}
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Fatalf("release was acknowledged but the call took %v", d)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
@@ -152,7 +153,11 @@ func (a *App) withControl(ctx context.Context, args Args, fn func(context.Contex
 			return nil, fmt.Errorf("behavior control request: %v", err)
 		}
 		granted := make(chan error, 1)
+		ended := make(chan struct{})
+		lost := make(chan struct{}) // closed when the robot acknowledges the release
+		var lostOnce sync.Once
 		go func() {
+			defer close(ended)
 			for {
 				m, err := st.Recv()
 				if err != nil {
@@ -161,6 +166,9 @@ func (a *App) withControl(ctx context.Context, args Args, fn func(context.Contex
 					default:
 					}
 					return
+				}
+				if m.GetControlLostEvent() != nil {
+					lostOnce.Do(func() { close(lost) })
 				}
 				if m.GetControlGrantedResponse() != nil {
 					select {
@@ -184,6 +192,13 @@ func (a *App) withControl(ctx context.Context, args Args, fn func(context.Contex
 			st.Send(&vectorpb.BehaviorControlRequest{RequestType: &vectorpb.BehaviorControlRequest_ControlRelease{
 				ControlRelease: &vectorpb.ControlRelease{}}})
 			st.CloseSend()
+			// Give the robot a moment to see the release and end the stream before the connection is torn
+			// down, so the release is not lost to the close.
+			select {
+			case <-ended:
+			case <-lost:
+			case <-time.After(2 * time.Second):
+			}
 		}()
 		return fn(ctx, c)
 	})
