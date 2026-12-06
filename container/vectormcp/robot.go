@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
@@ -153,6 +154,8 @@ func (a *App) withControl(ctx context.Context, args Args, fn func(context.Contex
 		}
 		granted := make(chan error, 1)
 		ended := make(chan struct{})
+		lost := make(chan struct{}) // closed when the robot acknowledges the release
+		var lostOnce sync.Once
 		go func() {
 			defer close(ended)
 			for {
@@ -163,6 +166,9 @@ func (a *App) withControl(ctx context.Context, args Args, fn func(context.Contex
 					default:
 					}
 					return
+				}
+				if m.GetControlLostEvent() != nil {
+					lostOnce.Do(func() { close(lost) })
 				}
 				if m.GetControlGrantedResponse() != nil {
 					select {
@@ -190,6 +196,7 @@ func (a *App) withControl(ctx context.Context, args Args, fn func(context.Contex
 			// down, so the release is not lost to the close.
 			select {
 			case <-ended:
+			case <-lost:
 			case <-time.After(2 * time.Second):
 			}
 		}()
