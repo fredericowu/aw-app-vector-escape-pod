@@ -45,7 +45,12 @@
       "WIREPOD_USE_INBUILT_BLE": "false",
       "DISABLE_MDNS": "${config.disable_mdns}",
       "TZ": "${config.timezone}",
-      "WIREPOD_ROBOT_IP": "${config.robot_ip}"
+      "WIREPOD_ROBOT_IP": "${config.robot_ip}",
+      "AW_KG_ENABLE": "${config.agent_answers}",
+      "AW_KG_ENDPOINT": "${config.agent_endpoint}",
+      "AW_KG_API_KEY": "${config.agent_api_key}",
+      "AW_KG_MODEL": "${config.agent_model}",
+      "AW_KG_ROBOT_NAME": "${config.robot_name}"
     },
     "volumes": [
       {
@@ -64,7 +69,8 @@
   },
   "permissions": [
     "containers:manage",
-    "fs:workspace-data"
+    "fs:workspace-data",
+    "agents:contribute"
   ],
   "contributes": {
     "windows": [
@@ -118,7 +124,27 @@
         "section": "workspace",
         "opens": "vector-escape-pod.main"
       }
-    ]
+    ],
+    "agents": {
+      "groups": [
+        {
+          "slug": "vector-group",
+          "name": "Vector",
+          "description": "The Vector robot's voice persona, answered through the Escape Pod."
+        }
+      ],
+      "agents": [
+        {
+          "slug": "vector",
+          "name": "Vector",
+          "description": "Fast, terse voice persona for the Vector robot: one or two spoken sentences, no markdown.",
+          "system_prompt_file": "prompts/vector-system-prompt.md",
+          "model_slug": "anthropic-haiku-4-5",
+          "group_slug": "vector-group",
+          "icon": "bot"
+        }
+      ]
+    }
   },
   "config_schema": {
     "type": "object",
@@ -150,6 +176,40 @@
         "default": "",
         "title": "Robot LAN address",
         "description": "Your Vector's real LAN IPv4 (reserve it in your router so it does not change). Behind a VM or bridge (macOS, rootless podman) the pod sees every robot as its own container address, so SDK calls such as volume and control dial the pod itself and fail with 'unknown service ExternalInterface'. When set, the pod redirects those dials to this address. One robot per pod. Changing it recreates the container."
+      },
+      "agent_answers": {
+        "type": "string",
+        "enum": [
+          "true",
+          "false"
+        ],
+        "default": "false",
+        "title": "Answer with workspace agent",
+        "description": "When 'true' and an API key is set, wire-pod's Knowledge Graph is pointed at the Agents Platform /v1 endpoint so Vector answers general questions through the workspace agent. Weather and the robot's built-in commands are handled by wire-pod first and keep working. 'false' leaves wire-pod's own Knowledge Graph settings untouched. Changing it recreates the container."
+      },
+      "agent_endpoint": {
+        "type": "string",
+        "default": "https://agents-platform.aw.tekflox.com/v1",
+        "title": "Agents Platform /v1 URL",
+        "description": "OpenAI-compatible base URL, reachable from inside the pod container."
+      },
+      "agent_api_key": {
+        "type": "string",
+        "default": "",
+        "title": "Agents Platform API key",
+        "description": "Workspace-bound ApiKey for the 'vector' agent (POST /api/api-keys with workspace set; an unbound key returns an opaque 500). Kept in app config, never printed."
+      },
+      "agent_model": {
+        "type": "string",
+        "default": "agent/vector",
+        "title": "Model",
+        "description": "agent/<slug> of the Agents Platform agent that answers."
+      },
+      "robot_name": {
+        "type": "string",
+        "default": "Vector",
+        "title": "Robot name",
+        "description": "Name the Knowledge Graph uses for the robot."
       }
     },
     "required": []
