@@ -9,7 +9,7 @@ import (
 )
 
 func (f *fakeRobot) ListAnimations(context.Context, *vectorpb.ListAnimationsRequest) (*vectorpb.ListAnimationsResponse, error) {
-	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_sneeze_01"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}}}, nil
+	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_sneeze_01"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}, {Name: "anim_eyepose_sad"}}}, nil
 }
 func (f *fakeRobot) PlayAnimation(_ context.Context, r *vectorpb.PlayAnimationRequest) (*vectorpb.PlayAnimationResponse, error) {
 	f.rec("anim:" + r.Animation.Name)
@@ -129,5 +129,21 @@ func TestStopBehaviorReleasesControl(t *testing.T) {
 	r := e.call(t, "stop_behavior", nil)
 	if r.IsError || !e.robot.has("stop") || !e.robot.released {
 		t.Fatalf("%+v %v", r, e.robot.calls)
+	}
+}
+
+func TestEmotionBehaviors(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "list_behaviors", map[string]any{"category": "emotion"})
+	if r.IsError || !strings.Contains(r.Content[0].Text, `"sad"`) || strings.Contains(r.Content[0].Text, "backflip") {
+		t.Fatalf("emotion category: %+v", r)
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "sad"})
+	if r.IsError || !strings.Contains(r.Content[0].Text, "anim_eyepose_sad") {
+		t.Fatalf("emotions are safe (no confirm) and play the first matching animation: %+v", r)
+	}
+	r = e.call(t, "do_behavior", map[string]any{"name": "angry"})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "no animation matching") {
+		t.Fatalf("a robot without the animation must say so: %+v", r)
 	}
 }

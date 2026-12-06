@@ -53,10 +53,14 @@ def test_posts_custom_provider_config_and_never_logs_the_key(tmp_path):
     assert "s3" not in r.stdout + r.stderr
 
 
-def test_manifest_contributes_a_fast_toolless_vector_agent_and_wires_env():
+def test_manifest_contributes_a_scoped_tool_vector_agent_and_wires_env():
     agent = next(a for a in M["contributes"]["agents"]["agents"] if a["slug"] == "vector")
-    assert agent["slug"] == "vector" and agent["model_slug"] == "openai-gpt-5-4-mini"
-    assert "agent_config_slug" not in agent  # no tools yet
+    assert agent["slug"] == "vector" and agent["model_slug"] == "claude-runner-sonnet"
+    assert agent["disable_harness_tools"] is True and agent["agent_config_slug"] == "agent-config-vector"
+    cfg = next(c for c in M["contributes"]["agents"]["agent_configs"] if c["slug"] == "agent-config-vector")
+    prof = M["contributes"]["mcp"]["profiles"][cfg["mcp_servers"][0]["profile"]]
+    assert {"get_current_weather", "do_behavior", "stop_behavior"} <= set(prof["tools_allow"])
+    assert "wirepod_restart" not in prof["tools_allow"] and "run_command" not in prof["tools_allow"]
     prompt = (ROOT / agent["system_prompt_file"]).read_text()
     assert "one or two short sentences" in prompt.lower()
     env, props = M["runtime"]["env"], M["config_schema"]["properties"]
