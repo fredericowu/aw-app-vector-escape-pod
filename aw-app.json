@@ -449,7 +449,7 @@
         ],
         "default": "auto",
         "title": "Spoken replies",
-        "description": "Voice for the answers Vector speaks. 'vector' is the robot's built-in voice, which is English only (Portuguese comes out unintelligible). 'openai' always speaks with OpenAI text-to-speech. 'auto' uses OpenAI only for replies that are not English and the robot voice otherwise. OpenAI voices use the same API key as Whisper ('OpenAI API key'), so the reply text is sent to OpenAI; with no key the robot voice is used and an error is logged. Any OpenAI failure falls back to the robot voice. Needs 'Speech recognition' = 'whisper' (the only build that carries this feature). Changing it recreates the container."
+        "description": "Voice for the answers Vector speaks. 'vector' is the robot's built-in voice, which is English only (Portuguese comes out unintelligible). 'openai' always speaks with OpenAI text-to-speech. 'auto' speaks every reply, English included, with OpenAI and uses the robot voice only if the OpenAI call fails. OpenAI voices use the same API key as Whisper ('OpenAI API key'), so the reply text is sent to OpenAI; with no key the robot voice is used and an error is logged. Any OpenAI failure falls back to the robot voice. Needs 'Speech recognition' = 'whisper' (the only build that carries this feature). Changing it recreates the container."
       },
       "tts_voice": {
         "type": "string",

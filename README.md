@@ -182,7 +182,7 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | `stt_service` | `vosk` | `vosk` (local, one language) or `whisper` (OpenAI Whisper API: English and Portuguese both work). Applied on every start, also on an already set-up pod |
 | `whisper_language_mode` | `auto` | `auto`: OpenAI detects each utterance's language (English and Portuguese both work); `pinned`: declare the pod's saved language. The saved language still selects wire-pod's intent set |
 | `openai_api_key` | empty | secret; needed for `whisper`. Audio is sent to OpenAI. Empty key: the pod logs an error and falls back to vosk |
-| `tts_service` | `auto` | how replies are spoken: `vector` (robot voice, English only), `openai` (OpenAI TTS always) or `auto` (OpenAI for non-English replies, robot voice for English). Needs `stt_service=whisper` |
+| `tts_service` | `auto` | how replies are spoken: `vector` (robot voice, English only), `openai` (OpenAI TTS always) or `auto` (OpenAI for every language, English included; the robot voice only if the OpenAI call fails). Needs `stt_service=whisper` |
 | `tts_voice` | `nova` | OpenAI voice: `nova`, `alloy`, `onyx`, `fable`, `shimmer`, `echo` |
 | `kg_intentgraph` | `true` | wire-pod `intentgraph` when `agent_answers` is on; re-applied on every start |
 | `disable_mdns` | `true` | `false` only for a host-networked Linux container |
@@ -256,16 +256,14 @@ authenticates with the Knowledge Graph key (here the Agents Platform key, which 
 `container/patches/tts-service.patch` plus `container/patches/aw_tts.go` replace that decision:
 
 - `tts_service=vector`: always the robot voice. `openai`: always OpenAI TTS. `auto` (default): OpenAI TTS
-  when the reply is not English, the robot voice otherwise. Whisper's detected language never reaches the
-  speaking code, so the check is a text heuristic (stop-word and accented-letter scoring for Portuguese,
-  Spanish, French, German and Italian; any non-Latin script counts as non-English).
+  for every language, English included; the robot voice only when the OpenAI call itself fails (no audio sent).
+  Each reply logs `[tts] lang=<en|other> engine=openai suppressed_robot=true` or `engine=robot fallback=true reason=...`.
 - OpenAI TTS uses `OPENAI_KEY`, the Whisper key (`openai_api_key`), never the Knowledge Graph key.
 - On any failure (no key, HTTP error, timeout, reply over 4096 bytes) the pod logs `[tts] ERROR ...` with the
   HTTP status and a redacted body, records it, and speaks the reply with the robot voice instead. A robot
   that rejects the audio counts as a failure too, so `openai_ok` only counts replies the robot confirmed.
 - The speech model is `tts-1`. If OpenAI retires it, set the container env `AW_TTS_MODEL` (for example
   `gpt-4o-mini-tts`) without a rebuild; until then failures fall back to the robot voice.
-- In `auto`, text with letters but no recognisable English word ("Tudo bem.") goes to OpenAI.
 - Every reply logs `[tts] engine=... reason=...`. `wirepod_get_stt` returns a `tts` section (service, voice,
   key configured, last engine, counters, last error; never the key), read from `/data/vectormcp/tts-status.json`.
 - Only the whisper build carries the patch (the stock vosk binary is not rebuilt), so with
