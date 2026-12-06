@@ -219,6 +219,7 @@
         "get_lifetime_stats",
         "get_photo",
         "get_sensors",
+        "get_location",
         "get_settings",
         "get_status",
         "go_to_charger",
@@ -291,6 +292,7 @@
             "get_lifetime_stats",
             "get_photo",
             "get_sensors",
+            "get_location",
             "get_settings",
             "get_status",
             "go_to_charger",
@@ -365,6 +367,7 @@
             "play_animation_trigger",
             "set_eye_color",
             "get_status",
+            "get_location",
             "get_settings",
             "load_skill"
           ]

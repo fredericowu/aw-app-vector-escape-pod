@@ -51,7 +51,7 @@ var behaviorCatalog = []Behavior{
 		What: "A happy celebration animation.", Needs: "Nothing."},
 	{Name: "sneeze", Kind: kindAnim, Anim: al("sneeze"), Risk: riskSafe, Category: "trick",
 		What: "A sneeze animation.", Needs: "Nothing."},
-	{Name: "happy", Kind: kindAnim, Anim: al("happy,greeting_happy,excited"), Risk: riskSafe, Category: "emotion",
+	{Name: "happy", Kind: kindAnim, Anim: al("greeting_happy,reacttoface_happy,eyepose_happy,excited"), Risk: riskSafe, Category: "emotion",
 		What: "A happy reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},
 	{Name: "excited", Kind: kindAnim, Anim: al("excited,amazing,celebrate"), Risk: riskSafe, Category: "emotion",
 		What: "An excited reaction animation.", Needs: "Nothing; picks the first matching animation this robot has (list_animations to choose another)."},

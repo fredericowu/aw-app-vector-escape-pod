@@ -105,3 +105,10 @@ def test_intentgraph_defaults_true_and_is_configurable(tmp_path):
     (tmp_path / "marker").unlink()
     r, out = run(tmp_path, AW_KG_ENABLE="true", AW_KG_API_KEY="k", AW_KG_INTENTGRAPH="garbage")
     assert json.loads(out.read_text())["intentgraph"] is True
+
+
+def test_voice_profile_can_resolve_the_configured_city_before_weather():
+    prof = M["contributes"]["mcp"]["profiles"]["vector-voice"]
+    assert "get_location" in prof["tools_allow"]
+    prompt = (ROOT / "prompts" / "vector-system-prompt.md").read_text()
+    assert "get_location" in prompt and "never guess a city" in prompt.lower()

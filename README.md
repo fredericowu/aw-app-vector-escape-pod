@@ -55,7 +55,8 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 |  | `get_battery` | Level, volts, charging, on charger |
 |  | `get_sensors` | Touch, proximity, cliff/held flags, accel, gyro, wheel speeds |
 |  | `get_lifetime_stats` | Lifetime statistics jdoc |
-| Settings | `get_settings` | Whole RobotSettings jdoc (via wire-pod, refreshes its cache) |
+| Settings | `get_location` | Configured city resolved to latitude/longitude for weather (Open-Meteo geocoding) |
+|  | `get_settings` | Whole RobotSettings jdoc (via wire-pod, refreshes its cache) |
 |  | `set_settings` | Partial update: volume, eye color/hue, locale, location, time zone, 24h clock, Fahrenheit, wake button |
 |  | `set_volume` | Master volume 0-5 |
 |  | `mute` | Volume 0, remembers the previous level |
