@@ -14,7 +14,7 @@ show a camera frame, change a setting or administer the wire-pod that runs him. 
 
 ## Picking a tool
 
-- Talk: `say_text` (examples: `{"text":"Dinner is ready"}`). Sounds: `play_audio` (base64 WAV). Moves: `list_animations`
+- Talk: `say_text` (examples: `{"text":"Dinner is ready"}`). Custom voice: `say_with_voice` (`{"text":"Olá","voice":"pt-PT-RaquelNeural"}`, names from `list_voices`; needs the pod to reach Microsoft's Edge TTS service, and the service sometimes needs a retry, which the tool does itself). Sounds: `play_audio` (base64 WAV). Moves: `list_animations`
   then `play_animation`, or `play_animation_trigger`.
 - Move: `drive_wheels` (duration is mandatory and capped at 10 s, motors always stop), `drive_straight`, `turn_in_place`,
   `set_head_angle`, `set_lift_height`, `go_to_charger`, `leave_charger`, `stop` (use it first if anything looks wrong).

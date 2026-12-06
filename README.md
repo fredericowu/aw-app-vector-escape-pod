@@ -65,6 +65,8 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 |  | `set_timezone` | IANA time zone |
 | Speech and audio | `say_text` | Speak text (split above 600 chars), takes behavior control |
 |  | `play_audio` | Play a base64 WAV (resampled to 8 kHz mono) |
+|  | `say_with_voice` | Speak text in an Edge TTS neural voice (e.g. `pt-PT-RaquelNeural`), optional rate/pitch; synthesized in the pod, played via the `play_audio` path, settings untouched |
+|  | `list_voices` | Edge TTS voices, filter by locale prefix or name/gender |
 |  | `list_animations` | Animation names, with filter |
 |  | `play_animation` | Play a named animation |
 |  | `play_animation_trigger` | Play an animation by trigger name |

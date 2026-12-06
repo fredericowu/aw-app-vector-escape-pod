@@ -106,6 +106,53 @@ func resample(in []int16, from, to int) []int16 {
 	return out
 }
 
+// playPCM8k streams 8 kHz mono samples to the robot's speaker and waits for playback to finish.
+// vol is the stream volume 0-100; it does not touch the robot's master volume.
+func playPCM8k(ctx context.Context, c *Conn, pcm []int16, vol float64) error {
+	buf := new(bytes.Buffer)
+	binary.Write(buf, binary.LittleEndian, pcm)
+	st, err := c.ExternalAudioStreamPlayback(ctx)
+	if err != nil {
+		return err
+	}
+	send := func(r *vectorpb.ExternalAudioStreamRequest) error { return st.Send(r) }
+	if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamPrepare{
+		AudioStreamPrepare: &vectorpb.ExternalAudioStreamPrepare{AudioFrameRate: 8000, AudioVolume: uint32(vol)}}}); err != nil {
+		return err
+	}
+	data := buf.Bytes()
+	for len(data) > 0 {
+		n := 1024
+		if len(data) < n {
+			n = len(data)
+		}
+		if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamChunk{
+			AudioStreamChunk: &vectorpb.ExternalAudioStreamChunk{AudioChunkSizeBytes: uint32(n), AudioChunkSamples: data[:n]}}}); err != nil {
+			return err
+		}
+		data = data[n:]
+		time.Sleep(time.Duration(n/2) * time.Second / 8000 / 2)
+	}
+	if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamComplete{
+		AudioStreamComplete: &vectorpb.ExternalAudioStreamComplete{}}}); err != nil {
+		return err
+	}
+	st.CloseSend()
+	for {
+		m, err := st.Recv()
+		if err == io.EOF || m.GetAudioStreamPlaybackComplete() != nil {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if m.GetAudioStreamPlaybackFailyer() != nil {
+			return fmt.Errorf("robot reported audio playback failure")
+		}
+	}
+	return nil
+}
+
 func speechTools() []Tool {
 	return []Tool{
 		{"say_text", "Make Vector speak text aloud in his own voice (text over 600 characters is split and spoken in order). Acquires behavior control for the duration. Example: {\"text\":\"Hello, I am Vector\"}.",
@@ -152,50 +199,100 @@ func speechTools() []Tool {
 				if len(pcm) > 8000*30 {
 					return nil, fmt.Errorf("clip is longer than 30 s")
 				}
-				buf := new(bytes.Buffer)
-				binary.Write(buf, binary.LittleEndian, pcm)
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					st, err := c.ExternalAudioStreamPlayback(ctx)
-					if err != nil {
+					if err := playPCM8k(ctx, c, pcm, vol); err != nil {
 						return nil, err
-					}
-					send := func(r *vectorpb.ExternalAudioStreamRequest) error { return st.Send(r) }
-					if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamPrepare{
-						AudioStreamPrepare: &vectorpb.ExternalAudioStreamPrepare{AudioFrameRate: 8000, AudioVolume: uint32(vol)}}}); err != nil {
-						return nil, err
-					}
-					data := buf.Bytes()
-					for len(data) > 0 {
-						n := 1024
-						if len(data) < n {
-							n = len(data)
-						}
-						if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamChunk{
-							AudioStreamChunk: &vectorpb.ExternalAudioStreamChunk{AudioChunkSizeBytes: uint32(n), AudioChunkSamples: data[:n]}}}); err != nil {
-							return nil, err
-						}
-						data = data[n:]
-						time.Sleep(time.Duration(n/2) * time.Second / 8000 / 2)
-					}
-					if err := send(&vectorpb.ExternalAudioStreamRequest{AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamComplete{
-						AudioStreamComplete: &vectorpb.ExternalAudioStreamComplete{}}}); err != nil {
-						return nil, err
-					}
-					st.CloseSend()
-					for {
-						m, err := st.Recv()
-						if err == io.EOF || m.GetAudioStreamPlaybackComplete() != nil {
-							break
-						}
-						if err != nil {
-							return nil, err
-						}
-						if m.GetAudioStreamPlaybackFailyer() != nil {
-							return nil, fmt.Errorf("robot reported audio playback failure")
-						}
 					}
 					return jsonResult(map[string]any{"ok": true, "seconds": float64(len(pcm)) / 8000}), nil
 				})
+			}},
+		{"say_with_voice", "Speak text on the robot in an Edge TTS neural voice of your choice (the robot's own voice stays what say_text uses). Synthesized in the pod, resampled to 8 kHz and played through the robot speaker like play_audio; master volume and settings are not changed. Use list_voices for names. Example: {\"text\":\"Olá, tudo bem?\",\"voice\":\"pt-PT-RaquelNeural\",\"rate\":\"+10%\"}.",
+			schema(true, []string{"text"}, map[string]any{
+				"text":   str("What to say (long text is split and spoken in order)"),
+				"voice":  str("Edge TTS voice short name, default en-US-AriaNeural. Examples: pt-PT-RaquelNeural, pt-PT-DuarteNeural, en-US-AriaNeural"),
+				"rate":   str("Speaking rate change, e.g. \"+20%\" or \"-15%\" (default +0%)"),
+				"pitch":  str("Pitch change, e.g. \"+5Hz\" or \"-10Hz\" (default +0Hz)"),
+				"volume": intg("Stream volume 0-100, default 60"),
+			}),
+			func(ctx context.Context, a *App, args Args) (*Result, error) {
+				t := strings.TrimSpace(args.Str("text"))
+				if t == "" {
+					return nil, fmt.Errorf("text is required")
+				}
+				voice, rate, pitch := args.Str("voice"), args.Str("rate"), args.Str("pitch")
+				if voice == "" {
+					voice = "en-US-AriaNeural"
+				}
+				if rate == "" {
+					rate = "+0%"
+				}
+				if pitch == "" {
+					pitch = "+0Hz"
+				}
+				if !voiceRe.MatchString(voice) {
+					return nil, fmt.Errorf("voice %q is not a valid Edge TTS voice name (see list_voices)", voice)
+				}
+				if !rateRe.MatchString(rate) {
+					return nil, fmt.Errorf("rate must look like +20%% or -15%%")
+				}
+				if !pitchRe.MatchString(pitch) {
+					return nil, fmt.Errorf("pitch must look like +5Hz or -10Hz")
+				}
+				vol, err := args.Range("volume", 60, 0, 100)
+				if err != nil {
+					return nil, err
+				}
+				parts := chunkText(t, edgeMaxChunk)
+				// Synthesize everything first so a TTS failure never leaves the robot half-way through a sentence.
+				clips := make([][]int16, 0, len(parts))
+				total := 0.0
+				for _, p := range parts {
+					mp3b, err := edgeSynthesize(ctx, voice, rate, pitch, p)
+					if err != nil {
+						return nil, err
+					}
+					pcm, hz, err := decodeMP3(mp3b)
+					if err != nil {
+						return nil, err
+					}
+					pcm = resample(pcm, hz, 8000)
+					if len(pcm) > 8000*edgeMaxAudioS {
+						return nil, fmt.Errorf("a spoken chunk is longer than %d s; shorten the text or speed it up with rate", edgeMaxAudioS)
+					}
+					total += float64(len(pcm)) / 8000
+					clips = append(clips, pcm)
+				}
+				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
+					for _, pcm := range clips {
+						if err := playPCM8k(ctx, c, pcm, vol); err != nil {
+							return nil, err
+						}
+					}
+					return jsonResult(map[string]any{"ok": true, "voice": voice, "chunks": len(clips), "seconds": total}), nil
+				})
+			}},
+		{"list_voices", "List Edge TTS voices usable with say_with_voice. Filter by locale prefix and/or a name/gender substring. Example: {\"locale\":\"pt\"} for all Portuguese voices.",
+			schema(false, nil, map[string]any{
+				"locale": str("Locale prefix, case-insensitive, e.g. pt, pt-PT, en-US"),
+				"filter": str("Case-insensitive substring of the voice name or gender, e.g. Raquel or Female"),
+			}),
+			func(ctx context.Context, a *App, args Args) (*Result, error) {
+				vs, err := edgeVoices(ctx)
+				if err != nil {
+					return nil, err
+				}
+				loc, f := strings.ToLower(args.Str("locale")), strings.ToLower(args.Str("filter"))
+				out := []map[string]string{}
+				for _, v := range vs {
+					if loc != "" && !strings.HasPrefix(strings.ToLower(v.Locale), loc) {
+						continue
+					}
+					if f != "" && !strings.Contains(strings.ToLower(v.ShortName+" "+v.Gender), f) {
+						continue
+					}
+					out = append(out, map[string]string{"voice": v.ShortName, "locale": v.Locale, "gender": v.Gender})
+				}
+				return jsonResult(map[string]any{"count": len(out), "voices": out}), nil
 			}},
 		{"list_animations", "List the animation names the robot knows (hundreds). Use filter to narrow. Example: {\"filter\":\"happy\"}.",
 			schema(true, nil, map[string]any{"filter": str("Case-insensitive substring filter")}),
