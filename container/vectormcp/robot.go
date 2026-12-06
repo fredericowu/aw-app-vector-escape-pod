@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,4 +227,49 @@ func (c *Conn) stopMotors() {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	c.StopAllMotors(ctx, &vectorpb.StopAllMotorsRequest{})
+}
+
+// updateSettings posts a partial RobotSettings object to the robot's own HTTPS API (the gRPC gateway on the
+// same port as the SDK), authenticated like the SDK: bearer = robot GUID, per-robot self-signed cert.
+func (a *App) updateSettings(ctx context.Context, r Robot, settings map[string]any) error {
+	body, err := json.Marshal(map[string]any{"update_settings": true, "settings": settings})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+net.JoinHostPort(r.IP, a.RobotPort)+"/v1/update_settings", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.GUID)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}).Do(req)
+	if err != nil {
+		return fmt.Errorf("cannot write settings to robot %s at %s: %v", r.Esn, r.IP, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("robot %s refused the settings update: HTTP %d", r.Esn, resp.StatusCode)
+	}
+	// The robot can reject with HTTP 200 and the reason in the body (ERROR_UPDATE_IN_PROGRESS, FORBIDDEN...).
+	var out struct {
+		Code   any `json:"code"`
+		Status struct {
+			Code any `json:"code"`
+		} `json:"status"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) == nil {
+		for _, c := range []any{out.Code, out.Status.Code} {
+			switch v := c.(type) {
+			case string:
+				if v == "ERROR_UPDATE_IN_PROGRESS" || v == "FORBIDDEN" || v == "NOT_FOUND" {
+					return fmt.Errorf("robot %s refused the settings update: %s (retry in a moment)", r.Esn, v)
+				}
+			case float64:
+				if v == 1 && c == out.Code || v >= 100 {
+					return fmt.Errorf("robot %s refused the settings update: code %v", r.Esn, v)
+				}
+			}
+		}
+	}
+	return nil
 }

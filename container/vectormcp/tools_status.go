@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -210,18 +211,18 @@ func (a *App) volumeFile(esn string) string {
 }
 
 func (a *App) setVolume(ctx context.Context, args Args, level int) (map[string]any, error) {
-	return a.writeSetting(ctx, args, "volume", "volume", strconv.Itoa(level))
+	return a.writeSettings(ctx, args, map[string]any{"master_volume": level})
 }
 
 func settingsTools() []Tool {
-	setOne := func(name, desc, prop string, mk func(Args) (string, string, error)) Tool {
+	setOne := func(name, desc, prop string, mk func(Args) (map[string]any, error)) Tool {
 		return Tool{name, desc, schema(true, []string{prop}, map[string]any{prop: str("New value for " + prop)}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
-				path, val, err := mk(args)
+				m, err := mk(args)
 				if err != nil {
 					return nil, err
 				}
-				jd, err := a.writeSetting(ctx, args, path, prop2key(path), val)
+				jd, err := a.writeSettings(ctx, args, m)
 				if err != nil {
 					return nil, err
 				}
@@ -242,25 +243,23 @@ func settingsTools() []Tool {
 				"locale": str("locale"), "default_location": str("location"), "time_zone": str("IANA zone"), "clock_24_hour": boolean("24h clock"),
 				"temp_is_fahrenheit": boolean("Fahrenheit"), "button_wakeword": enum("wake button", "hey_vector", "alexa")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
-				// Validate everything first so a bad field never leaves the robot half-changed.
-				type op struct {
-					path string
-					kv   []string
-				}
-				var ops []op
+				// Validate everything first so a bad field never leaves the robot half-changed; the
+				// validated fields are then sent in one update.
+				m := map[string]any{}
 				if args.Has("master_volume") {
 					v, err := args.Range("master_volume", 0, 0, 5)
 					if err != nil {
 						return nil, err
 					}
-					ops = append(ops, op{"volume", []string{"volume", strconv.Itoa(int(v))}})
+					m["master_volume"] = int(v)
 				}
 				if args.Has("eye_color") {
 					p, err := eyePreset(args.Str("eye_color"))
 					if err != nil {
 						return nil, err
 					}
-					ops = append(ops, op{"eye_color", []string{"color", p}})
+					n, _ := strconv.Atoi(p)
+					m["custom_eye_color"], m["eye_color"] = map[string]any{"enabled": false}, n
 				}
 				if args.Has("eye_hue") || args.Has("eye_saturation") {
 					h, err := args.Range("eye_hue", 0, 0, 1)
@@ -271,49 +270,47 @@ func settingsTools() []Tool {
 					if err != nil {
 						return nil, err
 					}
-					ops = append(ops, op{"custom_eye_color", []string{"hue", strconv.FormatFloat(h, 'f', -1, 64), "sat", strconv.FormatFloat(s, 'f', -1, 64)}})
+					m["custom_eye_color"] = map[string]any{"enabled": true, "hue": h, "saturation": s}
 				}
-				for _, p := range [][2]string{{"locale", "locale"}, {"default_location", "location"}, {"time_zone", "timezone"}} {
-					if args.Has(p[0]) {
-						if args.Str(p[0]) == "" {
-							return nil, fmt.Errorf("%s must not be empty", p[0])
+				for _, k := range []string{"locale", "default_location", "time_zone"} {
+					if args.Has(k) {
+						if args.Str(k) == "" {
+							return nil, fmt.Errorf("%s must not be empty", k)
 						}
-						ops = append(ops, op{p[1], []string{p[1], args.Str(p[0])}})
+						m[k] = args.Str(k)
 					}
 				}
-				if args.Has("clock_24_hour") {
-					ops = append(ops, op{map[bool]string{true: "time_format_24", false: "time_format_12"}[args.Bool("clock_24_hour")], nil})
-				}
-				if args.Has("temp_is_fahrenheit") {
-					ops = append(ops, op{map[bool]string{true: "temp_f", false: "temp_c"}[args.Bool("temp_is_fahrenheit")], nil})
+				for _, k := range []string{"clock_24_hour", "temp_is_fahrenheit"} {
+					if args.Has(k) {
+						b, ok := args[k].(bool)
+						if !ok {
+							return nil, fmt.Errorf("%s must be true or false", k)
+						}
+						m[k] = b
+					}
 				}
 				if args.Has("button_wakeword") {
 					switch args.Str("button_wakeword") {
 					case "hey_vector":
-						ops = append(ops, op{"button_hey_vector", nil})
+						m["button_wakeword"] = 0
 					case "alexa":
-						ops = append(ops, op{"button_alexa", nil})
+						m["button_wakeword"] = 1
 					default:
 						return nil, fmt.Errorf("button_wakeword must be hey_vector or alexa")
 					}
 				}
-				if len(ops) == 0 {
+				if len(m) == 0 {
 					return nil, fmt.Errorf("no setting given; pass at least one field")
 				}
-				var applied []string
-				for _, o := range ops {
-					if _, err := a.sdk(ctx, o.path, args, o.kv...); err != nil {
-						if len(applied) > 0 {
-							a.settingsJdoc(ctx, args) // resync wire-pod's cache for what did change
-						}
-						return nil, fmt.Errorf("%s: %v (applied before the failure: %v)", o.path, err, applied)
-					}
-					applied = append(applied, o.path)
-				}
-				jd, err := a.settingsJdoc(ctx, args)
+				jd, err := a.writeSettings(ctx, args, m)
 				if err != nil {
 					return nil, err
 				}
+				applied := make([]string, 0, len(m))
+				for k := range m {
+					applied = append(applied, k)
+				}
+				sort.Strings(applied)
 				return jsonResult(map[string]any{"ok": true, "applied": applied, "settings": jd}), nil
 			}},
 		{"set_volume", "Set the robot's master volume, 0 (mute) to 5, then resync settings. Example: {\"level\":3}.",
@@ -374,32 +371,27 @@ func settingsTools() []Tool {
 				return jsonResult(map[string]any{"ok": true, "master_volume": jd["master_volume"]}), nil
 			}},
 		setOne("set_eye_color", "Set the eye color preset (0-6 or teal, orange, yellow, lime, blue, purple, green). Example: {\"eye_color\":\"purple\"}.", "eye_color",
-			func(args Args) (string, string, error) {
+			func(args Args) (map[string]any, error) {
 				p, err := eyePreset(args.Str("eye_color"))
-				return "eye_color", p, err
+				if err != nil {
+					return nil, err
+				}
+				n, _ := strconv.Atoi(p)
+				return map[string]any{"custom_eye_color": map[string]any{"enabled": false}, "eye_color": n}, nil
 			}),
 		setOne("set_location", "Set the default location used for weather (city, e.g. \"Sao Paulo, Brazil\"). Example: {\"default_location\":\"Berlin, Germany\"}.", "default_location",
-			func(args Args) (string, string, error) {
+			func(args Args) (map[string]any, error) {
 				if args.Str("default_location") == "" {
-					return "", "", fmt.Errorf("default_location is required")
+					return nil, fmt.Errorf("default_location is required")
 				}
-				return "location", args.Str("default_location"), nil
+				return map[string]any{"default_location": args.Str("default_location")}, nil
 			}),
 		setOne("set_timezone", "Set the robot's IANA time zone. Example: {\"time_zone\":\"America/Sao_Paulo\"}.", "time_zone",
-			func(args Args) (string, string, error) {
+			func(args Args) (map[string]any, error) {
 				if args.Str("time_zone") == "" {
-					return "", "", fmt.Errorf("time_zone is required")
+					return nil, fmt.Errorf("time_zone is required")
 				}
-				return "timezone", args.Str("time_zone"), nil
+				return map[string]any{"time_zone": args.Str("time_zone")}, nil
 			}),
 	}
-}
-
-// prop2key maps a wire-pod settings endpoint to the form key it reads.
-func prop2key(path string) string {
-	switch path {
-	case "eye_color":
-		return "color"
-	}
-	return path
 }

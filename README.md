@@ -36,9 +36,10 @@ workspace network only, like the other app MCP servers; it has no auth of its ow
 - Robot actions (speech, motion, camera, sensors) go **direct over gRPC** to the robot with `vector-go-sdk`
   pinned to the version wire-pod itself uses. Credentials are wire-pod's own files in the data volume
   (`chipper/jdocs/botSdkInfo.json`), read-only. Each action acquires behavior control, acts and releases it.
-- Everything wire-pod owns (settings, intents, config, logs) goes through wire-pod's HTTP API on `127.0.0.1:8080`.
-  Every settings write is followed by `/api-sdk/get_sdk_settings`, which resyncs wire-pod's jdoc cache (wire-pod
-  is the jdocs server, so a write that skips this can be reverted).
+- Everything wire-pod owns (intents, config, logs, bot records) goes through wire-pod's HTTP API on `127.0.0.1:8080`.
+  Settings writes go straight to the robot's own `/v1/update_settings` (wire-pod's own writer has no proxy support,
+  so behind NAT it dials the pod itself) and are always followed by `/api-sdk/get_sdk_settings`, which resyncs
+  wire-pod's jdoc cache (wire-pod is the jdocs server, so a write that skips this can be reverted).
 - With no robot paired every robot tool answers `no robot paired with this pod`.
 
 Not offered: Bluetooth pairing/activation (browser Web Bluetooth only), factory reset/wipe (not in the SDK),
