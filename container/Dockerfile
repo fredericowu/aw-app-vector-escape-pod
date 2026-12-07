@@ -66,8 +66,8 @@ COPY --from=vectormcp /vectormcp /opt/aw/vectormcp
 # whichever the configured STT service needs over /opt/wire-pod/chipper/chipper before the pod starts.
 COPY --from=whisper /chipper-vosk /opt/aw/chipper-vosk
 COPY --from=whisper /chipper-whisper /opt/aw/chipper-whisper
-COPY aw-entrypoint.sh aw-kg-apply.sh /usr/local/bin/
-RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh /usr/local/bin/aw-kg-apply.sh
+COPY aw-entrypoint.sh aw-kg-apply.sh aw-first-run-setup.sh /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh /usr/local/bin/aw-kg-apply.sh /usr/local/bin/aw-first-run-setup.sh
 
 ENTRYPOINT ["/usr/local/bin/aw-entrypoint.sh", "/opt/wire-pod/docker/entrypoint.sh"]
 CMD ["/opt/wire-pod/chipper/start.sh"]
