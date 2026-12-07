@@ -58,6 +58,9 @@ type fakeRobot struct {
 	battery       *vectorpb.BatteryStateResponse // nil = 4.1 V on the charger platform
 	batteryErr    bool
 	batteryCalls  int
+	stream        bool   // EventStream stays open and keeps sending
+	mute          bool   // stream open but silent
+	onSay         func() // called when SayText arrives
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -120,6 +123,12 @@ func (f *fakeRobot) SayText(_ context.Context, r *vectorpb.SayTextRequest) (*vec
 	f.said = append(f.said, r.Text)
 	f.mu.Unlock()
 	f.rec("say")
+	f.mu.Lock()
+	cb := f.onSay
+	f.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 	return &vectorpb.SayTextResponse{}, nil
 }
 func (f *fakeRobot) DriveWheels(context.Context, *vectorpb.DriveWheelsRequest) (*vectorpb.DriveWheelsResponse, error) {
@@ -153,8 +162,36 @@ func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalIn
 	if fail {
 		return status.Error(codes.DeadlineExceeded, "no event")
 	}
-	return st.Send(&vectorpb.EventResponse{Event: &vectorpb.Event{EventType: &vectorpb.Event_RobotState{RobotState: &vectorpb.RobotState{
-		Status: f.statusBits(), HeadAngleRad: 0.5, TouchData: &vectorpb.TouchData{RawTouchValue: 7}}}}})
+	send := func() error {
+		f.mu.Lock()
+		bits := f.statusBits()
+		f.mu.Unlock()
+		return st.Send(&vectorpb.EventResponse{Event: &vectorpb.Event{EventType: &vectorpb.Event_RobotState{RobotState: &vectorpb.RobotState{
+			Status: bits, HeadAngleRad: 0.5, TouchData: &vectorpb.TouchData{RawTouchValue: 7}}}}})
+	}
+	if !f.stream {
+		return send()
+	}
+	for { // long-lived stream used by the event monitor tests
+		if f.silent() {
+			<-st.Context().Done()
+			return nil
+		}
+		if err := send(); err != nil {
+			return err
+		}
+		select {
+		case <-st.Context().Done():
+			return nil
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (f *fakeRobot) silent() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.mute }
+func (f *fakeRobot) DriveOnCharger(context.Context, *vectorpb.DriveOnChargerRequest) (*vectorpb.DriveOnChargerResponse, error) {
+	f.rec("dock")
+	return &vectorpb.DriveOnChargerResponse{}, nil
 }
 
 // ServeHTTP is the robot's HTTPS gateway (same port as gRPC), like the real robot's /v1/update_settings.

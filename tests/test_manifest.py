@@ -105,7 +105,7 @@ def test_mcp_server_is_contributed_and_every_tool_is_listed():
     assert mcp["type"] == "http" and mcp["url"] == "http://aw-app-vector-escape-pod:8765/mcp"
     assert "${" not in json.dumps(mcp)  # static, no credential
     provides = M["contributes"]["mcp"]["provides"]
-    src = "".join((ROOT / "container" / "vectormcp" / f).read_text() for f in ("tools_status.go", "tools_robot.go", "tools_admin.go", "tools_behaviors.go"))
+    src = "".join((ROOT / "container" / "vectormcp" / f).read_text() for f in ("tools_status.go", "tools_robot.go", "tools_admin.go", "tools_behaviors.go", "tools_events.go"))
     declared = set(re.findall(r'\{"([a-z_]+)", "', src)) | set(re.findall(r'(?:setOne|getTool)\("([a-z_]+)"', src))
     declared -= {"default_location", "face_id", "id", "left_mmps", "locale", "name", "number", "serial", "time_zone"}
     assert set(provides) == declared and len(provides) == len(set(provides)) >= 55
@@ -233,3 +233,16 @@ def test_selfcheck_is_declared_as_a_doctor_route_on_the_sidecar_port():
     assert str(doctor[0]["port"]) == M["runtime"]["env"]["VECTORMCP_PORT"]
     src = (ROOT / "container" / "vectormcp" / "selfcheck.go").read_text()
     assert '"/selfcheck"' in src and '"/selfcheck/live"' in src
+
+
+def test_event_tools_ride_the_robot_belts_but_never_the_voice_profile_and_the_key_is_secret():
+    profs = M["contributes"]["mcp"]["profiles"]
+    tools = ("subscribe_events", "unsubscribe_events", "list_event_subscriptions")
+    for p in ("vector", "vector-remote"):
+        for t in tools:
+            assert t in profs[p]["tools_allow"], (p, t)
+    for t in tools:
+        assert t not in profs["vector-voice"]["tools_allow"], t
+    props = M["config_schema"]["properties"]
+    assert props["events_api_key"]["x-secret"] is True and props["events_api_key"]["default"] == ""
+    assert M["runtime"]["env"]["AW_EVENTS_API_KEY"] == "${config.events_api_key}"
