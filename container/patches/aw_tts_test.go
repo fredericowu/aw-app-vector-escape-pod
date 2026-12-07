@@ -218,7 +218,7 @@ type fakeStream struct {
 func (f *fakeStream) Send(r *vectorpb.ExternalAudioStreamRequest) error {
 	f.sends++
 	if c := r.GetAudioStreamChunk(); c != nil {
-		f.sent = append(f.sent, c.AudioChunkSamples)
+		f.sent = append(f.sent, append([]byte(nil), c.AudioChunkSamples...))
 	}
 	if f.sendAt != 0 && f.sends == f.sendAt {
 		return f.sendErr

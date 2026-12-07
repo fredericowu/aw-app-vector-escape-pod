@@ -35,6 +35,8 @@ FROM golang:1.25 AS whisper
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends libopus-dev pkg-config && rm -rf /var/lib/apt/lists/*
 COPY --from=wirepod /opt/wire-pod/chipper/ /src/
+# libvosk (header + lib) for the patched default vosk binary built below.
+COPY --from=wirepod /opt/vosk/libvosk /opt/vosk/libvosk
 COPY patches/whisper-stt.patch patches/tts-service.patch patches/ttr-accents.patch patches/intent-match.patch /tmp/
 COPY patches/whisper_aw_test.go patches/whisper_vad.go patches/whisper_vad_test.go /src/pkg/wirepod/stt/whisper/
 # aw_tts.go is new code in wire-pod's ttr package; tts-service.patch hooks it into DoSayText.
