@@ -187,7 +187,7 @@ The full fresh-install runbook (secrets, Whisper, backup, recovery, owner checkl
 2. Announce the name from the host (above) and confirm `status` prints `name_ok: true` and
    `ports_ok: true`. From a **different** device on the LAN, `getent hosts escapepod.local` or
    `avahi-resolve -4 -n escapepod.local` must return the host's IP.
-3. Put the robot on its charger and **double-press its back button** until the key icon appears.
+3. A production Vector needs Escape Pod firmware first (see `docs/fresh-install.md` step 4; OSKR robots skip it). Put the robot on its charger and **double-press its back button** until the key icon appears.
 4. In the wire-pod UI open *Bot Setup*, connect over Bluetooth, enter the PIN shown on the robot's
    screen and its Wi-Fi, and activate. The robot then shows as connected.
 5. Say "Hey Vector, what time is it?"

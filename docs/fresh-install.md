@@ -19,13 +19,15 @@ automated check here proves it.
   CLI for the runner (the `vector` agent uses `claude-runner-sonnet`). `kb` and `weather` are optional.
 - An OpenAI API key (Whisper and spoken replies) and an Agents Platform **workspace-bound ApiKey** for
   the `vector` agent. Neither is committed anywhere.
-- The robot on its charger, on the same LAN as the Mac. Reserve its IPv4 in your router.
+- A production Vector must be on Escape Pod firmware first (step 4). The robot on its charger, on the same LAN as the Mac. Reserve its IPv4 in your router.
 
 ## 1. Install the app
 
 Install `vector-escape-pod` from the marketplace (Apps grid, or
-`aw-workspace-cli marketplace install vector-escape-pod`). Pin to a release: use the released version
-(`vX.Y.Z`, see the repo's releases), never `latest` or `master`. Installing seeds the `vector` agent and its
+`aw-workspace-cli marketplace install vector-escape-pod`). The install takes the catalog's current entry; read which version you got with
+`aw-workspace-cli marketplace info | grep vector-escape-pod` and use that `vX.Y.Z` wherever this page says
+`vX.Y.Z`, never `latest` or `master`. (The manifest's container image is `:latest`, so this page does not
+promise a digest-pinned container; only the announcer download is matched to the installed version.) Installing seeds the `vector` agent and its
 group; the agent row carries `resume_by_user=true`, which is what gives each robot one resumable session.
 
 The first start runs `container/aw-first-run-setup.sh`, so the listeners on 80, 443 and 8084 come up
@@ -64,6 +66,8 @@ python3 escapepod_announce.py status       # name_ok and ports_ok must be true
 Check the name from a **different** LAN device too: `dns-sd -G v4 escapepod.local`.
 
 ## 4. Pair and activate the robot (owner)
+
+Before pairing a production Vector, check that it already runs Escape Pod firmware (the firmware version carries an `ep` suffix). If not, follow [wire-pod's production firmware preparation steps](https://github.com/kercre123/wire-pod/wiki/Installation#preparing-the-bot-production-bots-only) first and read its user-data reset step before proceeding. OSKR/dev-unlocked robots skip this.
 
 1. Robot on the charger, **double-press the back button** until the key icon shows.
 2. Open the **Vector Escape Pod** window (Chrome or Edge, Web Bluetooth needs HTTPS), *Bot Setup*, Connect
