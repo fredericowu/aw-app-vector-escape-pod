@@ -3,6 +3,7 @@ package wirepod_ttr
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -258,6 +259,66 @@ func TestPlayPCMReportsRobotOutcome(t *testing.T) {
 		err := awPlayPCM(c.st, chunks, 0, 50*time.Millisecond)
 		if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
 			t.Errorf("%s: err=%v, want %q", c.name, err, c.wantErr)
+		}
+	}
+}
+
+func TestTTSFallbackDecision(t *testing.T) {
+	t.Setenv("AW_TTS_SERVICE", "auto")
+	t.Setenv("AW_TTS_STATUS_FILE", t.TempDir()+"/status.json")
+	pb := &awPlaybackError{"robot reported audio playback failure"}
+	net := errors.New("openai tts: http request: dial tcp: i/o timeout")
+	pt, en := "Tudo bem, obrigado pela pergunta.", "Everything is fine, thank you for asking."
+	cases := []struct {
+		name         string
+		text         string
+		err          error
+		wantFallback bool
+		wantRetErr   bool
+	}{
+		{"ok", pt, nil, false, false},
+		{"non-English playback failure is dropped, never the robot voice", pt, pb, false, false},
+		{"wrapped playback failure is dropped too", pt, fmt.Errorf("x: %w", pb), false, false},
+		{"English playback failure falls back", en, pb, true, true},
+		{"openai network failure falls back (non-English)", pt, net, true, true},
+		{"openai network failure falls back (English)", en, net, true, true},
+	}
+	for _, c := range cases {
+		fb, ret := awTTSFallback(c.text, c.err)
+		if fb != c.wantFallback || (ret != nil) != c.wantRetErr {
+			t.Errorf("%s: fallback=%v ret=%v, want fallback=%v retErr=%v", c.name, fb, ret, c.wantFallback, c.wantRetErr)
+		}
+	}
+	t.Setenv("AW_TTS_SERVICE", "")
+	if fb, ret := awTTSFallback(pt, pb); fb || ret != pb {
+		t.Errorf("legacy mode must return the error untouched, got fallback=%v ret=%v", fb, ret)
+	}
+}
+
+func TestRetryPlaybackOnce(t *testing.T) {
+	pb := &awPlaybackError{"robot reported audio playback failure"}
+	for _, c := range []struct {
+		name  string
+		errs  []error
+		calls int
+		want  error
+	}{
+		{"first try ok", []error{nil}, 1, nil},
+		{"playback failure then ok", []error{pb, nil}, 2, nil},
+		{"playback failure twice gives up", []error{pb, pb, nil}, 2, pb},
+		{"other error is not retried", []error{errors.New("rpc broken"), nil}, 1, nil},
+	} {
+		n := 0
+		err := awRetryPlayback(func() error { e := c.errs[n]; n++; return e }, 0)
+		if n != c.calls {
+			t.Errorf("%s: %d calls, want %d", c.name, n, c.calls)
+		}
+		if c.name == "other error is not retried" {
+			if err == nil {
+				t.Errorf("%s: want error", c.name)
+			}
+		} else if err != c.want {
+			t.Errorf("%s: err=%v want %v", c.name, err, c.want)
 		}
 	}
 }
