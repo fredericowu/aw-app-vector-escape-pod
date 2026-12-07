@@ -107,6 +107,17 @@ def test_intentgraph_defaults_true_and_is_configurable(tmp_path):
     assert json.loads(out.read_text())["intentgraph"] is True
 
 
+def test_save_chat_defaults_true_and_is_configurable(tmp_path):
+    r, out = run(tmp_path, AW_KG_ENABLE="true", AW_KG_API_KEY="k")
+    assert json.loads(out.read_text())["save_chat"] is True
+    (tmp_path / "marker").unlink()
+    r, out = run(tmp_path, AW_KG_ENABLE="true", AW_KG_API_KEY="k", AW_KG_SAVE_CHAT="false")
+    assert json.loads(out.read_text())["save_chat"] is False
+    (tmp_path / "marker").unlink()
+    r, out = run(tmp_path, AW_KG_ENABLE="true", AW_KG_API_KEY="k", AW_KG_SAVE_CHAT="garbage")
+    assert json.loads(out.read_text())["save_chat"] is True
+
+
 def test_voice_profile_can_resolve_the_configured_city_before_weather():
     prof = M["contributes"]["mcp"]["profiles"]["vector-voice"]
     assert "get_location" in prof["tools_allow"]

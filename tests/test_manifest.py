@@ -161,6 +161,8 @@ def test_whisper_stt_config_is_wired_and_the_key_is_secret():
     assert env["AW_WHISPER_LANGUAGE_MODE"] == "${config.whisper_language_mode}"
     assert props["whisper_language_mode"]["default"] == "auto"
     assert env["AW_KG_INTENTGRAPH"] == "${config.kg_intentgraph}"
+    assert props["kg_save_chat"]["default"] == "true"
+    assert env["AW_KG_SAVE_CHAT"] == "${config.kg_save_chat}"
 
 
 def test_tts_settings_are_wired_and_default_to_auto_onyx():

@@ -58,6 +58,7 @@
       "AW_KG_MODEL": "${config.agent_model}",
       "AW_KG_ROBOT_NAME": "${config.robot_name}",
       "AW_KG_INTENTGRAPH": "${config.kg_intentgraph}",
+      "AW_KG_SAVE_CHAT": "${config.kg_save_chat}",
       "VECTORMCP_PORT": "8765"
     },
     "volumes": [
@@ -544,6 +545,16 @@
         "default": "true",
         "title": "Knowledge Graph as intent graph",
         "description": "Only used with 'Answer with workspace agent'. 'true' lets the agent answer anything wire-pod's own intents do not match (wire-pod's 'intentgraph'). 'false' keeps the Knowledge Graph for explicit questions only. Re-applied on every start, so it survives container recreation."
+      },
+      "kg_save_chat": {
+        "type": "string",
+        "enum": [
+          "true",
+          "false"
+        ],
+        "default": "true",
+        "title": "Keep conversation context",
+        "description": "Only used with 'Answer with workspace agent'. 'true' sends the robot's last 8 exchanges (wire-pod 'save_chat') with each prompt so a conversation keeps its context. Held in memory per robot, no expiry; cleared by a pod restart or wirepod_clear_chats. 'false' makes every prompt a fresh question. Re-applied on every start."
       }
     },
     "required": []

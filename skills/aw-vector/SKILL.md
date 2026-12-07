@@ -83,7 +83,7 @@ act on the one paired robot unless several are paired; then pass `serial` (see S
 - `wirepod_get_stt`: service, language, `openai_key_configured`, and for whisper the last STT error and counters (never the key). Its `tts` section shows how replies are spoken (`tts_service` vector|openai|auto, `tts_voice`), the last engine used and the last OpenAI TTS error. The robot voice is English only: if Portuguese replies sound garbled, `tts.service` must be `auto` or `openai` with a key configured.
 - `wirepod_add_intent`: `name`, `description`, `utterances[]`, `intent`. `wirepod_edit_intent`: `number` + fields to change.
 - `wirepod_remove_intent`: `number`, `confirm=true`.
-- `wirepod_clear_chats`: forget the LLM conversation history.
+- `wirepod_clear_chats`: forget the LLM conversation history (kept per robot, last 8 exchanges, only while `kg_save_chat` is `true`).
 - `wirepod_set_bot_name`: `name` (empty clears), display name only.
 - `wirepod_disconnect_robot`: drop the live SDK connection; it reconnects on next use, pairing untouched.
 
