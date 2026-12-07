@@ -70,16 +70,16 @@ func TestModeAndVoiceDefaults(t *testing.T) {
 		t.Fatalf("unknown value must behave as auto, got %q", awTTSMode())
 	}
 	t.Setenv("AW_TTS_VOICE", "")
-	if awTTSVoice() != "nova" {
-		t.Fatal("default voice must be nova")
-	}
-	t.Setenv("AW_TTS_VOICE", "Onyx")
 	if awTTSVoice() != "onyx" {
+		t.Fatal("default voice must be onyx")
+	}
+	t.Setenv("AW_TTS_VOICE", "Echo")
+	if awTTSVoice() != "echo" {
 		t.Fatal("voice is case-insensitive")
 	}
 	t.Setenv("AW_TTS_VOICE", "robot")
-	if awTTSVoice() != "nova" {
-		t.Fatal("unknown voice must fall back to nova")
+	if awTTSVoice() != "onyx" {
+		t.Fatal("unknown voice must fall back to onyx")
 	}
 }
 

@@ -163,11 +163,11 @@ def test_whisper_stt_config_is_wired_and_the_key_is_secret():
     assert env["AW_KG_INTENTGRAPH"] == "${config.kg_intentgraph}"
 
 
-def test_tts_settings_are_wired_and_default_to_auto_nova():
+def test_tts_settings_are_wired_and_default_to_auto_onyx():
     m = json.loads((ROOT / "aw-app.json").read_text())
     props = m["config_schema"]["properties"]
     assert props["tts_service"]["enum"] == ["auto", "vector", "openai"] and props["tts_service"]["default"] == "auto"
-    assert props["tts_voice"]["default"] == "nova"
+    assert props["tts_voice"]["default"] == "onyx"
     assert set(props["tts_voice"]["enum"]) == {"alloy", "onyx", "fable", "shimmer", "nova", "echo"}
     env = m["runtime"]["env"]
     assert env["AW_TTS_SERVICE"] == "${config.tts_service}" and env["AW_TTS_VOICE"] == "${config.tts_voice}"

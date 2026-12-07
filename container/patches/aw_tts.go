@@ -3,7 +3,7 @@ package wirepod_ttr
 // aw patch: choose between Vector's built-in (English-only) voice and OpenAI TTS for every spoken reply.
 //
 //   AW_TTS_SERVICE  vector | openai | auto   (unset: wire-pod's stock behaviour is left untouched)
-//   AW_TTS_VOICE    alloy|onyx|fable|shimmer|nova|echo (default nova)
+//   AW_TTS_VOICE    alloy|onyx|fable|shimmer|nova|echo (default onyx)
 //   OPENAI_KEY      the same key Whisper uses. Knowledge.Key is deliberately NOT used: here it is the
 //                   Agents Platform key, which api.openai.com rejects with 401.
 //
@@ -67,7 +67,7 @@ func awTTSVoice() string {
 	if awVoices[v] {
 		return v
 	}
-	return "nova"
+	return "onyx"
 }
 
 var awWord = regexp.MustCompile(`[\p{L}']+`)

@@ -826,7 +826,7 @@ func TestGetSTTReportsTTSModeVoiceAndLastEngineButNeverTheKey(t *testing.T) {
 	os.MkdirAll(e.app.StateDir, 0o755)
 	os.WriteFile(filepath.Join(e.app.StateDir, "tts-status.json"), []byte(`{"last_engine":"vector","last_error":"openai tts: status=401","fallbacks":1}`), 0o600)
 	out := e.call(t, "wirepod_get_stt", map[string]any{}).Content[0].Text
-	for _, want := range []string{`"tts"`, `"service": "auto"`, `"voice": "nova"`, `"openai_key_configured": true`, "openai tts: status=401"} {
+	for _, want := range []string{`"tts"`, `"service": "auto"`, `"voice": "onyx"`, `"openai_key_configured": true`, "openai tts: status=401"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}
