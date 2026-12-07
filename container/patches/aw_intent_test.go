@@ -19,6 +19,7 @@ func TestAwContainsPhrase(t *testing.T) {
 		{"unweather", "weather", false},
 		{"olá mundo", "olá", true},
 		{"colá", "olá", false},
+		{"oi\u0301dio", "oi", false},
 		{"anything", "", false},
 	}
 	for _, c := range cases {

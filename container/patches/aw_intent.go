@@ -32,5 +32,5 @@ func awContainsPhrase(text, keyphrase string) bool {
 }
 
 func awWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\''
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '\''
 }

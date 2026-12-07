@@ -206,3 +206,10 @@ def test_skill_documents_the_federation_runbook_and_the_photo_recipe():
     skill = (ROOT / "skills" / "aw-vector-escape-pod" / "SKILL.md").read_text()
     for needle in ("vector-remote", "external-upstreams", "[[ATTACH:", "image"):
         assert needle in skill, needle
+
+
+def test_default_vosk_binary_is_built_from_the_patched_source():
+    d = (ROOT / "container" / "Dockerfile").read_text()
+    assert "patches/intent-match.patch" in d and "./cmd/vosk" in d
+    assert "COPY --from=whisper /chipper-vosk /opt/aw/chipper-vosk" in d
+    assert "cp /opt/wire-pod/chipper/chipper /opt/aw/chipper-vosk" not in d
