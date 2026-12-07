@@ -183,6 +183,21 @@ listeners on 443 and 8084 start without opening the web UI. It never touches a p
 up, including one an operator put in IP mode. If wire-pod refuses a call, the log says so and the wizard
 at the app window finishes the job.
 
+## Self-check
+
+`GET /selfcheck` on the sidecar port (8765, declared as the app's `contributes.doctor` entry, so
+`aw-workspace-cli doctor` shows it) answers `{ok, checks[]}`. Each check has an `id`, `ok`, `level`
+(`fail`, `warn` or `ok`), a `detail` and, when it is not green, the `fix` step. It covers: first-run setup
+done, listeners 80/443/8084, speech service (and the vosk model, or the OpenAI key for whisper), the last
+spoken-reply engine and error, the Knowledge Graph pointing at the configured endpoint and model, the agent
+key, a paired robot, `robot_ip` when the robot was recorded under the pod's own address, and the robot
+answering on 443. It reports whether a secret is present, never its value. A pod still on vosk is a `warn`
+(the supported fresh install uses whisper); only a `fail` turns `ok` false.
+
+`POST /selfcheck/live` is the opt-in probe: two turns to the agent endpoint as a throwaway user, the second
+carrying only a new message, passing when the agent still knows the first turn (the `resume_by_user`
+parameter). It spends a model call, so it is POST-only and not part of the doctor row.
+
 ## Configuration
 
 | Setting | Default | Meaning |

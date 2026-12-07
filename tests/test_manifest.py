@@ -225,3 +225,11 @@ def test_fresh_install_defaults_secrets_agent_param_and_deps():
     deps = {d["id"]: d for d in M["dependencies"]["apps"]}
     for app in ("weather", "agents-platform-runners"):
         assert deps[app]["required"] is False and deps[app]["reason"]
+
+
+def test_selfcheck_is_declared_as_a_doctor_route_on_the_sidecar_port():
+    doctor = M["contributes"]["doctor"]
+    assert doctor == [{"label": "Escape Pod self-check", "route": "/selfcheck", "port": 8765}]
+    assert str(doctor[0]["port"]) == M["runtime"]["env"]["VECTORMCP_PORT"]
+    src = (ROOT / "container" / "vectormcp" / "selfcheck.go").read_text()
+    assert '"/selfcheck"' in src and '"/selfcheck/live"' in src
