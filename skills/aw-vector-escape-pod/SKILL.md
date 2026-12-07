@@ -9,6 +9,10 @@ The app runs wire-pod (open source Escape Pod server, pinned image digest in
 `aw-app.json`). The robot talks to it by the name `escapepod.local` on TCP
 80/443/8084; the setup UI is on 8080 and is what the app window shows.
 
+## Fresh install, doctor and backup
+
+The end-to-end runbook is `docs/fresh-install.md` (choose Whisper + key, announcer pinned to a release tag, verify, restart check, backup, recovery, owner checklist). Checks: `python3 escapepod_announce.py doctor` on the host (read-only, prints the fix) and `aw-workspace-cli vector-escape-pod doctor|backup|restore` in the workspace.
+
 ## Why a host-side announcer
 
 Vector resolves `escapepod.local` over mDNS. mDNS multicast does not leave a VM

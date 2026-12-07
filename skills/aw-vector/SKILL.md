@@ -3,6 +3,8 @@
 Use the `vector` MCP tools (`aw__vector__<tool>` on the gateway) when asked to make Vector speak, move, look,
 show a camera frame, change a setting or administer the wire-pod that runs him. Read this before the first call.
 
+For a fresh install or a rebuilt pod see `docs/fresh-install.md` in the app repo (and `aw-workspace-cli vector-escape-pod doctor`).
+
 ## First calls
 
 1. `pod_health`: is wire-pod up, is a robot paired (`robots_paired`), when was it last heard from.
