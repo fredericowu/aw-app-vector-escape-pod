@@ -43,6 +43,7 @@
       "WIREPOD_STT_SERVICE": "${config.stt_service}",
       "OPENAI_KEY": "${config.openai_api_key}",
       "AW_WHISPER_LANGUAGE_MODE": "${config.whisper_language_mode}",
+      "AW_STT_END_SILENCE_MS": "${config.stt_end_silence_ms}",
       "WIREPOD_STT_LANGUAGE": "${config.stt_language}",
       "AW_TTS_SERVICE": "${config.tts_service}",
       "AW_TTS_VOICE": "${config.tts_voice}",
@@ -440,6 +441,12 @@
         "default": "auto",
         "title": "Whisper language",
         "description": "Only used with 'whisper'. 'auto' lets OpenAI detect the language of every utterance, so English and Portuguese both work without switching. 'pinned' tells it the pod's saved language (set in wire-pod Settings), which can help short commands in a single language. Changing it recreates the container."
+      },
+      "stt_end_silence_ms": {
+        "type": "string",
+        "default": "800",
+        "title": "End-of-speech silence (ms)",
+        "description": "Only used with 'whisper'. How long Vector waits in silence before deciding you have finished speaking (100 to 5000). wire-pod's own value is 230 ms, which cuts a long sentence at the first pause for breath; raise it if you are still cut off, lower it if replies feel slow to start. Changing it recreates the container."
       },
       "tts_service": {
         "type": "string",

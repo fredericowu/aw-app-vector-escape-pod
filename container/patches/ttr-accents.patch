@@ -1,0 +1,19 @@
+--- a/pkg/wirepod/ttr/kgsim.go
++++ b/pkg/wirepod/ttr/kgsim.go
+@@ -43,6 +43,8 @@
+ 		'\u0302', // Dấu mũ (â, ê, ô)
+ 		'\u031B', // Dấu ơ và ư
+ 		'\u0306', // Dấu trầm
++		'\u0327', // aw patch: cedilla (ç). Without it "ações" was spoken and logged as "acões".
++		'\u0308', // aw patch: diaeresis (ü, ö, ä)
+ 	}
+ 	if unicode.Is(unicode.Mn, r) {
+ 		for _, mark := range keepMarks {
+@@ -84,7 +86,6 @@
+ 	result = strings.ReplaceAll(result, "¾", "3/4")
+ 	result = strings.ReplaceAll(result, "×", "x")
+ 	result = strings.ReplaceAll(result, "÷", "/")
+-	result = strings.ReplaceAll(result, "ç", "c")
+ 	result = strings.ReplaceAll(result, "©", "(c)")
+ 	result = strings.ReplaceAll(result, "®", "(r)")
+ 	result = strings.ReplaceAll(result, "™", "(tm)")
