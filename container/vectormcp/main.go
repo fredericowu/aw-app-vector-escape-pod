@@ -65,7 +65,10 @@ type App struct {
 	RobotIP    string // effective-IP override (WIREPOD_ROBOT_IP)
 	RobotPort  string
 	HTTP       *http.Client
-	GeocodeURL string // Open-Meteo geocoding search endpoint (overridable for tests)
+	GeocodeURL string                 // Open-Meteo geocoding search endpoint (overridable for tests)
+	wpTimeout  time.Duration          // per wire-pod call inside the self-check
+	listeners  []string               // robot-facing ports the self-check expects open
+	localIPs   func() map[string]bool // this container's addresses (overridable for tests)
 	tools      map[string]Tool
 	recMu      sync.Mutex
 	recGen     map[string]int
@@ -85,6 +88,9 @@ func NewApp() *App {
 		RobotPort:  env("VECTORMCP_ROBOT_PORT", "443"),
 		HTTP:       &http.Client{Timeout: 20 * time.Second},
 		GeocodeURL: env("VECTORMCP_GEOCODE_URL", "https://geocoding-api.open-meteo.com/v1/search"),
+		localIPs:   localAddrs,
+		wpTimeout:  4 * time.Second,
+		listeners:  []string{"80", "443", "8084"},
 		tools:      map[string]Tool{},
 		recGen:     map[string]int{},
 		animMem:    map[string][]string{},
@@ -189,6 +195,9 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/healthz":
 		fmt.Fprint(w, "ok")
+		return
+	case r.URL.Path == "/selfcheck" || r.URL.Path == "/selfcheck/live":
+		a.serveSelfCheck(w, r)
 		return
 	case r.URL.Path != "/mcp":
 		http.NotFound(w, r)

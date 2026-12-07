@@ -130,6 +130,13 @@
         "description": "Drive a paired Vector robot from an agent through the vector MCP tools (aw__vector__*): speech, motion, camera, settings, sensors and wire-pod admin, with the safety rules and what is deliberately not offered."
       }
     ],
+    "doctor": [
+      {
+        "label": "Escape Pod self-check",
+        "route": "/selfcheck",
+        "port": 8765
+      }
+    ],
     "nav": [
       {
         "id": "vector-escape-pod.nav",
