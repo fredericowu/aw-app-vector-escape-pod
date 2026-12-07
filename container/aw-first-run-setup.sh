@@ -20,6 +20,9 @@ BASE="${AW_SETUP_BASE:-http://127.0.0.1:8080}"
 LANGUAGE="${AW_SETUP_LANGUAGE:-${WIREPOD_STT_LANGUAGE:-en-US}}"
 WAIT="${AW_SETUP_WAIT:-180}"
 DL_WAIT="${AW_SETUP_DL_WAIT:-600}"
+MODEL_DIR="${AW_SETUP_MODEL_DIR:-/opt/wire-pod/vosk/models}"
+PORTS="${AW_SETUP_PORTS-443 8084}"
+LISTEN_WAIT="${AW_SETUP_LISTEN_WAIT:-60}"
 
 [ "${AW_SETUP_ENABLE:-true}" = "true" ] || exit 0
 case "${LANGUAGE}" in *[!A-Za-z0-9_-]* | "") LANGUAGE=en-US ;; esac
@@ -74,9 +77,34 @@ else
     esac
 fi
 
-if curl -fsS -m 60 "${BASE}/api-chipper/use_ep" 2>/dev/null | grep -q done; then
-    echo "aw-first-run-setup: pod set up (language ${LANGUAGE}, Escape Pod mode)"
-else
-    echo "aw-first-run-setup: use_ep failed; finish setup in the wire-pod web UI" >&2
+# wire-pod reports a vosk download as "success" even when the archive was empty or
+# invalid (it ignores the unzip error), so check the model is really on disk.
+cfg=$(curl -fsS -m 10 "${BASE}/api/get_config" 2>/dev/null | tr -d ' \n')
+if printf '%s' "${cfg}" | grep -q '"STT":{"provider":"vosk"'; then
+    lang=$(printf '%s' "${cfg}" | sed -n 's/.*"STT":{[^}]*"language":"\([^"]*\)".*/\1/p')
+    if [ ! -d "${MODEL_DIR}/${lang:-${LANGUAGE}}/model/am" ]; then
+        echo "aw-first-run-setup: speech model for ${lang:-${LANGUAGE}} is missing or incomplete; not enabling Escape Pod mode. Finish setup in the wire-pod web UI" >&2
+        exit 0
+    fi
 fi
+
+if ! curl -fsS -m 60 "${BASE}/api-chipper/use_ep" 2>/dev/null | grep -q done; then
+    echo "aw-first-run-setup: use_ep failed; finish setup in the wire-pod web UI" >&2
+    exit 0
+fi
+
+# use_ep returns before the listeners are up and wire-pod gives up silently if a port is taken.
+listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+lend=$((SECONDS + LISTEN_WAIT))
+while :; do
+    missing=""
+    for p in ${PORTS}; do listening "${p}" || missing="${missing} ${p}"; done
+    [ -z "${missing}" ] && break
+    if [ "${SECONDS}" -ge "${lend}" ]; then
+        echo "aw-first-run-setup: Escape Pod mode set but nothing is listening on:${missing} after ${LISTEN_WAIT}s (port already in use in the pod?). Check the pod log" >&2
+        exit 0
+    fi
+    sleep 2
+done
+echo "aw-first-run-setup: pod set up (language ${LANGUAGE}, Escape Pod mode, listening on ${PORTS})"
 exit 0

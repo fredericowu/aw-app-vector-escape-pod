@@ -1,4 +1,5 @@
 import os
+import socket
 import subprocess
 from pathlib import Path
 
@@ -26,7 +27,10 @@ exit 0
 """
 
 
-def run(tmp_path, config, dl="", **env):
+def run(tmp_path, config, dl="", model=True, **env):
+    models = tmp_path / "models"
+    if model:
+        (models / "en-US" / "model" / "am").mkdir(parents=True, exist_ok=True)
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     curl = bindir / "curl"
@@ -35,7 +39,8 @@ def run(tmp_path, config, dl="", **env):
     (tmp_path / "config").write_text(config)
     (tmp_path / "dl").write_text(dl)
     e = {k: v for k, v in os.environ.items() if not k.startswith(("AW_SETUP_", "WIREPOD_"))}
-    e.update(PATH=f"{bindir}:{os.environ['PATH']}", AW_TEST_DIR=str(tmp_path), AW_SETUP_WAIT="5", AW_SETUP_DL_WAIT="6")
+    e.update(PATH=f"{bindir}:{os.environ['PATH']}", AW_TEST_DIR=str(tmp_path), AW_SETUP_WAIT="5", AW_SETUP_DL_WAIT="6",
+             AW_SETUP_MODEL_DIR=str(models), AW_SETUP_PORTS="", AW_SETUP_LISTEN_WAIT="2")
     e.update(env)
     r = subprocess.run(["bash", str(SCRIPT)], env=e, capture_output=True, text=True, timeout=30)
     calls = (tmp_path / "calls").read_text().split() if (tmp_path / "calls").exists() else []
@@ -89,3 +94,26 @@ def test_disabled_and_unreadable_config_do_nothing(tmp_path):
     assert calls == []
     r, calls = run(tmp_path, "")
     assert calls == [] and "skipping" in r.stderr
+
+
+def test_incomplete_vosk_model_blocks_escape_pod_mode(tmp_path):
+    # wire-pod reports "success" even when the archive was empty/invalid; trust the disk, not the status
+    r, calls = run(tmp_path, UNSET, model=False, dl="success\n", AW_TEST_SET="downloading language model...")
+    assert r.returncode == 0 and "use_ep" not in calls and "missing or incomplete" in r.stderr
+    assert "pod set up" not in r.stdout
+
+
+def test_success_is_only_logged_once_the_robot_ports_listen(tmp_path):
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    try:
+        r, calls = run(tmp_path, UNSET, AW_SETUP_PORTS=str(port))
+        assert calls == ["set", "use_ep"] and f"listening on {port}" in r.stdout
+    finally:
+        srv.close()
+    (tmp_path / "calls").unlink()
+    r, calls = run(tmp_path, UNSET, AW_SETUP_PORTS=str(port))  # the socket is closed now
+    assert calls == ["set", "use_ep"] and "pod set up" not in r.stdout
+    assert f"nothing is listening on: {port}" in r.stderr
