@@ -40,7 +40,7 @@ func endSilenceFrames() int {
 	if ms > maxEndSilence {
 		ms = maxEndSilence
 	}
-	return ms / vadFrameMs
+	return (ms + vadFrameMs - 1) / vadFrameMs // round up: never wait less than configured
 }
 
 // vadStep folds one VAD verdict into the frame counters and reports whether speech has ended.

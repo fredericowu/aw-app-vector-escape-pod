@@ -115,7 +115,7 @@
  func pcm2wav(in io.Reader) []byte {
  
  	// Output file.
-@@ -99,59 +186,86 @@
+@@ -99,59 +186,91 @@
  	return sb.String()
  }
  
@@ -216,6 +216,11 @@
 -		}
 -		if err != nil {
 -			return "", err
++			// A clean close after speech is the end of the utterance: the longer silence window may not
++			// have elapsed before the robot stopped sending.
++			if err == io.EOF && req.ActiveFrames > minActiveFrames {
++				break
++			}
 +			return "", fail("read audio stream", strings.Split(vars.Config().STT.Language, "-")[0], 0, 0, err.Error())
  		}
  		// has to be split into 320 []byte chunks for VAD
@@ -224,7 +229,7 @@
  		if speechIsDone {
  			break
  		}
-@@ -161,7 +275,16 @@
+@@ -161,7 +280,16 @@
  	pcmBufTo.Write(req.DecodedMicData)
  	pcmBuf := pcm2wav(pcmBufTo.BytesReader())
  

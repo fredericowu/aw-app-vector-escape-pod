@@ -27,7 +27,7 @@ func TestEndSilenceFramesDefaultsAndClamps(t *testing.T) {
 	if got := endSilenceFrames(); got != defaultEndSilence/vadFrameMs {
 		t.Fatalf("default: got %d", got)
 	}
-	for env, want := range map[string]int{"1200": 120, "5": 10, "999999": 500, "junk": 80} {
+	for env, want := range map[string]int{"1200": 120, "5": 10, "999999": 500, "junk": 80, "109": 11} {
 		t.Setenv("AW_STT_END_SILENCE_MS", env)
 		if got := endSilenceFrames(); got != want {
 			t.Fatalf("%q: got %d want %d", env, got, want)
