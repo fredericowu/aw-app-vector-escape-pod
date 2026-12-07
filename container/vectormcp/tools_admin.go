@@ -272,7 +272,7 @@ func adminTools() []Tool {
 				// Spoken replies: configured mode and voice, and what the pod last used (never the key).
 				tts := map[string]any{
 					"service":               firstNonEmpty(os.Getenv("AW_TTS_SERVICE"), "unset (wire-pod default)"),
-					"voice":                 firstNonEmpty(os.Getenv("AW_TTS_VOICE"), "nova"),
+					"voice":                 firstNonEmpty(os.Getenv("AW_TTS_VOICE"), "onyx"),
 					"openai_key_configured": os.Getenv("OPENAI_KEY") != "",
 				}
 				if tb, err := os.ReadFile(a.statePath("tts-status.json")); err == nil {

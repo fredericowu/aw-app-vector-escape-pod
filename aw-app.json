@@ -461,7 +461,7 @@
           "shimmer",
           "echo"
         ],
-        "default": "nova",
+        "default": "onyx",
         "title": "OpenAI voice",
         "description": "Voice used when a reply is spoken with OpenAI text-to-speech. Changing it recreates the container."
       },
