@@ -25,6 +25,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -62,7 +63,10 @@ def make_backup(src: Path, out: Path) -> int:
     if not src.is_dir():
         raise RuntimeError("data dir %s does not exist" % src)
     out.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(out), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # Build beside the destination (mkstemp creates it 0600) and replace it only
+    # once the archive closed cleanly: an old backup survives a failed run.
+    fd, tmp_name = tempfile.mkstemp(prefix=".%s." % out.name, dir=str(out.parent))
+    tmp = Path(tmp_name)
     count, unreadable = 0, []
     try:
         with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
@@ -75,17 +79,16 @@ def make_backup(src: Path, out: Path) -> int:
                     count += 1
                 except OSError as exc:
                     unreadable.append("%s (%s)" % (rel, exc.strerror or exc))
+        if unreadable:
+            raise RuntimeError(
+                "%d file(s) not readable from the workspace (data dir ownership), backup "
+                "discarded, any previous archive kept: %s. Run the archive inside the pod "
+                "container instead: docker exec %s tar -C /data -czf - . > FILE"
+                % (len(unreadable), ", ".join(unreadable[:5]), CONTAINER))
+        os.replace(str(tmp), str(out))
     except BaseException:
-        out.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise
-    os.chmod(str(out), 0o600)
-    if unreadable:
-        out.unlink(missing_ok=True)
-        raise RuntimeError(
-            "%d file(s) not readable from the workspace (data dir ownership), backup "
-            "discarded: %s. Run the archive inside the pod container instead: "
-            "docker exec %s tar -C /data -czf - . > FILE"
-            % (len(unreadable), ", ".join(unreadable[:5]), CONTAINER))
     return count
 
 
@@ -112,10 +115,18 @@ def restore_backup(archive: Path, dest: Path) -> int:
     return len(members)
 
 
-def pod_running(runner=None) -> bool:
+def pod_state(runner=None) -> str:
+    """'running', 'stopped', 'absent' or 'unknown' (inspect failed for any other reason)."""
     runner = runner or _run
     done = runner(["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER])
-    return done is not None and done.returncode == 0 and done.stdout.strip() == "true"
+    if done is None:
+        return "unknown"
+    if done.returncode == 0:
+        out = done.stdout.strip()
+        return {"true": "running", "false": "stopped"}.get(out, "unknown")
+    if "no such" in (getattr(done, "stderr", "") or "").lower():
+        return "absent"
+    return "unknown"
 
 
 def _run(argv, timeout=15):
@@ -198,7 +209,11 @@ def cmd_doctor(rest, client=None, runner=None, out=print):
     if client is None:
         from src.cli import local_client
         client = lambda m, p: local_client.request(m, p, timeout=60.0)  # noqa: E731
-    rows = doctor_rows(client, runner)
+    try:
+        rows = doctor_rows(client, runner)
+    except Exception as exc:  # noqa: BLE001 -- transport errors must still produce a report
+        rows = [row("workspace_api", False, "the workspace API did not answer: %s" % exc,
+                    "check: aw-workspace-cli status")]
     ok = all(r["ok"] or r["level"] == "warn" for r in rows)
     if as_json:
         out(json.dumps({"ok": ok, "checks": rows}, indent=2))
@@ -216,7 +231,10 @@ def cmd_doctor(rest, client=None, runner=None, out=print):
 def cmd_backup(rest, src=None):
     out = None
     if "--out" in rest:
-        out = Path(rest[rest.index("--out") + 1])
+        idx = rest.index("--out") + 1
+        if idx >= len(rest):
+            return _usage()
+        out = Path(rest[idx])
     out = out or Path.cwd() / ("vector-escape-pod-%s.tar.gz" % time.strftime("%Y%m%d-%H%M%S"))
     try:
         n = make_backup(src or data_dir(), out)
@@ -232,9 +250,10 @@ def cmd_restore(rest, dest=None, runner=None):
     files = [a for a in rest if not a.startswith("--")]
     if len(files) != 1:
         return _usage()
-    if pod_running(runner):
-        print("error: the pod container %s is running; stop it first: "
-              "aw-workspace-cli stop %s" % (CONTAINER, APP_ID), file=sys.stderr)
+    state = pod_state(runner)
+    if state not in ("stopped", "absent"):
+        print("error: the pod container %s is %s; restore needs it confirmed stopped: "
+              "aw-workspace-cli stop %s" % (CONTAINER, state, APP_ID), file=sys.stderr)
         return 1
     if "--yes" not in rest:
         print("error: restore overwrites files in %s; re-run with --yes" % (dest or data_dir()),
