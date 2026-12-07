@@ -280,7 +280,9 @@ func TestFallbackSpeaksThenDocksWhenNobodyWasWoken(t *testing.T) {
 	if len(said) == 0 || !strings.Contains(said[0], "charger") {
 		t.Fatalf("the prompt must be spoken before docking: %v", said)
 	}
-	wait(t, "result recorded", func() bool { return e.app.events.st.fallback("00e00000").LastResult != "" })
+	wait(t, "docking result recorded", func() bool {
+		return strings.HasPrefix(e.app.events.st.fallback("00e00000").LastResult, "auto go_to_charger")
+	})
 	if !e.robot.has("stop") {
 		t.Fatal("docking must stop motors afterwards")
 	}
@@ -347,5 +349,86 @@ func TestSelfCheckReportsRejectedDeliveriesAndFallbackResult(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the fallback result must appear in the self-check")
+	}
+}
+
+func TestFallbackRechecksStateAfterThePromptBeforeDocking(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.mu.Lock()
+	e.robot.onSay = func() { e.robot.mu.Lock(); e.robot.status = pickedUp; e.robot.mu.Unlock() } // lifted while he speaks
+	e.robot.mu.Unlock()
+	defer e.fallbackSetup(t, animating, "error")()
+	wait(t, "skip recorded", func() bool { return strings.Contains(e.app.events.st.fallback("00e00000").LastResult, "skipped") })
+	if e.robot.has("dock") {
+		t.Fatal("must not dock a robot picked up during the prompt")
+	}
+}
+
+func TestFallbackNeverActsOnAStaleSampleAfterFailedPolls(t *testing.T) {
+	e := newEnv(t, true)
+	defer e.fallbackSetup(t, animating, "error")()
+	wait(t, "first battery read", func() bool { e.robot.mu.Lock(); defer e.robot.mu.Unlock(); return e.robot.batteryCalls >= 1 })
+	e.robot.mu.Lock()
+	e.robot.batteryErr = true
+	e.robot.mu.Unlock()
+	time.Sleep(2500 * time.Millisecond) // > 2 min of fallback time at 100x
+	e.robot.mu.Lock()
+	said := len(e.robot.said)
+	e.robot.mu.Unlock()
+	if e.robot.has("dock") || said > 0 {
+		t.Fatalf("a cached low reading must not drive the fallback (dock=%v said=%d)", e.robot.has("dock"), said)
+	}
+}
+
+func TestUnsavedOutboxEntriesAreNotDelivered(t *testing.T) {
+	dir := t.TempDir()
+	st := openEventStore(dir)
+	st.path = dir + "/missing/\x00bad" // unwritable: every save fails
+	st.d.Subs = []*Subscription{{ID: "s1", Serial: "r", GrantID: "g", Events: []string{evPickedUp}, Enabled: true, CooldownS: 60}}
+	now := time.Now()
+	st.step("r", Sample{HaveState: true}, now)
+	st.step("r", Sample{HaveState: true}, now.Add(2*time.Second)) // baseline: not picked up
+	st.step("r", Sample{HaveState: true, PickedUp: true}, now.Add(3*time.Second))
+	if _, _, err := st.step("r", Sample{HaveState: true, PickedUp: true}, now.Add(5*time.Second)); err == nil {
+		t.Fatal("test needs the save to fail")
+	}
+	if len(st.d.Outbox) == 0 {
+		t.Fatal("test needs a produced entry")
+	}
+	if d := st.due(now.Add(time.Hour)); len(d) != 0 {
+		t.Fatalf("unsaved entries must not be deliverable: %v", d)
+	}
+	st.path = dir + "/events.json"
+	st.mu.Lock()
+	err := st.saveLocked()
+	st.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := st.due(now.Add(time.Hour)); len(d) == 0 {
+		t.Fatal("entries must become deliverable once a save succeeds")
+	}
+}
+
+func TestSelfCheckReportsFailedAndOverdueWakes(t *testing.T) {
+	e := newEnv(t, true)
+	e.apEnv(t, newFakeAP(t))
+	rt := e.app.events
+	rt.st.d.Subs = []*Subscription{{ID: "s1", Serial: "00e00000", Enabled: true}}
+	rt.st.d.Outbox = []*OutEntry{{EventID: "s1-1", SubID: "s1", Status: outSent, ApStatus: "error", SentAt: rt.now()}}
+	level := func() string {
+		for _, c := range e.app.eventChecks() {
+			if c.ID == "event_delivery" {
+				return c.Level
+			}
+		}
+		return ""
+	}
+	if level() == "ok" {
+		t.Fatal("a wake that AP-MT reports as failed must not read healthy")
+	}
+	rt.st.d.Outbox = []*OutEntry{{EventID: "s1-2", SubID: "s1", Status: outSent, ApStatus: "pending", SentAt: rt.now().Add(-time.Hour)}}
+	if level() == "ok" {
+		t.Fatal("a wake still unresolved after the lifetime must not read healthy")
 	}
 }

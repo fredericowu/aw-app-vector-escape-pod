@@ -24,6 +24,7 @@ const (
 	outExpired  = "expired"
 
 	outboxKeep     = 60               // terminal entries kept for list/self-check
+	wakeTrackFor   = 24 * time.Hour   // AP-MT retries a wake up to 24 h; keep polling its status that long
 	outboxLifetime = 30 * time.Minute // a low-battery wake older than this is stale: expire, do not deliver
 )
 
@@ -67,6 +68,7 @@ type OutEntry struct {
 	SentAt    time.Time      `json:"sent_at,omitempty"`
 	ApStatus  string         `json:"ap_status,omitempty"` // pending|firing|fired|error|cancelled as AP-MT reports it
 	ApCheckAt time.Time      `json:"ap_check_at,omitempty"`
+	staged    bool           // not yet persisted: never delivered until a save succeeds
 }
 
 // Fallback is the persisted local low-battery fallback state per robot (D1).
@@ -116,7 +118,13 @@ func (st *eventStore) saveLocked() error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, st.path)
+	if err := os.Rename(tmp, st.path); err != nil {
+		return err
+	}
+	for _, e := range st.d.Outbox {
+		e.staged = false
+	}
+	return nil
 }
 
 func newID() string {
@@ -194,7 +202,7 @@ func (st *eventStore) step(serial string, smp Sample, now time.Time) (wantBatter
 		for _, ev := range evs {
 			s.Counter++
 			e := &OutEntry{EventID: fmt.Sprintf("%s-%d", s.ID, s.Counter), SubID: s.ID, GrantID: s.GrantID, Serial: serial,
-				Type: ev.Type, CreatedAt: now, NextAt: now, Status: outPending, Payload: eventPayload(s, serial, ev, smp)}
+				Type: ev.Type, CreatedAt: now, NextAt: now, Status: outPending, staged: true, Payload: eventPayload(s, serial, ev, smp)}
 			st.d.Outbox = append(st.d.Outbox, e)
 			produced = append(produced, e)
 		}
@@ -225,7 +233,7 @@ func (st *eventStore) due(now time.Time) []*OutEntry {
 	defer st.mu.Unlock()
 	var out []*OutEntry
 	for _, e := range st.d.Outbox {
-		if e.Status == outPending && !e.NextAt.After(now) {
+		if e.Status == outPending && !e.staged && !e.NextAt.After(now) {
 			c := *e
 			out = append(out, &c)
 		}
@@ -294,7 +302,7 @@ func (st *eventStore) toCheck(now time.Time) []*OutEntry {
 	var out []*OutEntry
 	for _, e := range st.d.Outbox {
 		if e.Status == outSent && (e.ApStatus == "pending" || e.ApStatus == "firing") &&
-			now.Sub(e.SentAt) < outboxLifetime && now.Sub(e.ApCheckAt) >= 20*time.Second {
+			now.Sub(e.SentAt) < wakeTrackFor && now.Sub(e.ApCheckAt) >= 20*time.Second {
 			c := *e
 			out = append(out, &c)
 		}

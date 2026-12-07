@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -204,8 +205,9 @@ func (rt *eventsRT) runConn(ctx context.Context, serial string) error {
 			b, berr := c.BatteryState(rctx, &vectorpb.BatteryStateRequest{})
 			rc()
 			e, ok := rt.a.battery.store(c.Robot.Esn, b, berr)
+			haveBatt = ok // a failed poll invalidates the sample: cached data must never drive the fallback
 			if ok {
-				batt, haveBatt = e, true
+				batt = e
 				battSeq++
 				rt.setSeq(serial, battSeq)
 			}
@@ -316,11 +318,21 @@ func (rt *eventsRT) fallbackTick(ctx context.Context, serial string, smp Sample,
 			default:
 				_, err := rt.a.withControl(actx, args, func(ctx context.Context, c *Conn) (*Result, error) {
 					defer c.stopMotors()
+					// fresh state after control was acquired: the robot may have been lifted during the prompt
+					rs, serr := robotState(ctx, c)
+					if serr != nil {
+						return nil, errDockUnsafe
+					}
+					if b := statusBits(rs.Status); b["picked_up"] || b["being_held"] || b["cliff_detected"] {
+						return nil, errDockUnsafe
+					}
 					_, err := c.DriveOnCharger(ctx, &vectorpb.DriveOnChargerRequest{})
 					return nil, err
 				})
 				_, e, ok := rt.a.reading(actx, args, true)
 				switch {
+				case err == errDockUnsafe:
+					f.LastResult = "auto go_to_charger skipped: robot is picked up, at a cliff, or its state is unavailable"
 				case err != nil:
 					f.LastResult = "auto go_to_charger failed: " + scrub(err.Error())
 				case ok && e.onPlatform:
@@ -334,6 +346,8 @@ func (rt *eventsRT) fallbackTick(ctx context.Context, serial string, smp Sample,
 		}
 	}()
 }
+
+var errDockUnsafe = errors.New("unsafe to dock")
 
 // ---- AP-MT client ----
 
@@ -494,9 +508,21 @@ func (a *App) eventChecks() []Check {
 	if len(subs) == 0 {
 		return nil
 	}
-	pending, rejected, expired := 0, 0, 0
+	pending, rejected, expired, wakeFailed, overdue := 0, 0, 0, 0, 0
 	var lastErr string
+	nowT := rt.now()
 	for _, e := range rt.st.outbox() {
+		if e.Status == outSent {
+			switch e.ApStatus {
+			case "error", "cancelled", "failed":
+				wakeFailed++
+				lastErr = "wake " + e.EventID + " ended " + e.ApStatus
+			case "pending", "firing":
+				if nowT.Sub(e.SentAt) > outboxLifetime {
+					overdue++
+				}
+			}
+		}
 		switch e.Status {
 		case outPending:
 			pending++
@@ -517,10 +543,10 @@ func (a *App) eventChecks() []Check {
 		}
 	}
 	switch {
-	case pending+rejected+expired == 0:
+	case pending+rejected+expired+wakeFailed+overdue == 0:
 		cs = append(cs, pass("event_delivery", "no pending, rejected or expired event deliveries"))
 	default:
-		cs = append(cs, warn("event_delivery", fmt.Sprintf("%d pending, %d rejected, %d expired event deliveries; last error: %s", pending, rejected, expired, scrub(lastErr)),
+		cs = append(cs, warn("event_delivery", fmt.Sprintf("%d pending, %d rejected, %d expired, %d failed wakes, %d unresolved wakes (over %s); last error: %s", pending, rejected, expired, wakeFailed, overdue, outboxLifetime, scrub(lastErr)),
 			"check events_api_key / agent_api_key and that the Agents Platform URL is reachable from the pod"))
 	}
 	for _, serial := range rt.st.activeSerials() {

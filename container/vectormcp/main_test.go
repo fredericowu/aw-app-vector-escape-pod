@@ -58,8 +58,9 @@ type fakeRobot struct {
 	battery       *vectorpb.BatteryStateResponse // nil = 4.1 V on the charger platform
 	batteryErr    bool
 	batteryCalls  int
-	stream        bool // EventStream stays open and keeps sending
-	mute          bool // stream open but silent
+	stream        bool   // EventStream stays open and keeps sending
+	mute          bool   // stream open but silent
+	onSay         func() // called when SayText arrives
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -122,6 +123,12 @@ func (f *fakeRobot) SayText(_ context.Context, r *vectorpb.SayTextRequest) (*vec
 	f.said = append(f.said, r.Text)
 	f.mu.Unlock()
 	f.rec("say")
+	f.mu.Lock()
+	cb := f.onSay
+	f.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 	return &vectorpb.SayTextResponse{}, nil
 }
 func (f *fakeRobot) DriveWheels(context.Context, *vectorpb.DriveWheelsRequest) (*vectorpb.DriveWheelsResponse, error) {
