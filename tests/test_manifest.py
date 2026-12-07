@@ -213,3 +213,15 @@ def test_default_vosk_binary_is_built_from_the_patched_source():
     assert "patches/intent-match.patch" in d and "./cmd/vosk" in d
     assert "COPY --from=whisper /chipper-vosk /opt/aw/chipper-vosk" in d
     assert "cp /opt/wire-pod/chipper/chipper /opt/aw/chipper-vosk" not in d
+
+
+def test_fresh_install_defaults_secrets_agent_param_and_deps():
+    props = M["config_schema"]["properties"]
+    assert props["agent_answers"]["default"] == "true"
+    assert props["agent_api_key"]["x-secret"] is True and props["agent_api_key"]["default"] == ""
+    assert props["agent_model"]["default"] == "agent/vector"
+    agent = next(a for a in M["contributes"]["agents"]["agents"] if a["slug"] == "vector")
+    assert agent["params"] == {"resume_by_user": True}
+    deps = {d["id"]: d for d in M["dependencies"]["apps"]}
+    for app in ("weather", "agents-platform-runners"):
+        assert deps[app]["required"] is False and deps[app]["reason"]

@@ -67,7 +67,7 @@ def test_manifest_contributes_a_scoped_tool_vector_agent_and_wires_env():
     for name in ("agent_answers", "agent_endpoint", "agent_api_key", "agent_model", "robot_name"):
         assert name in props
     assert env["AW_KG_API_KEY"] == "${config.agent_api_key}"
-    assert props["agent_answers"]["default"] == "false"
+    assert props["agent_answers"]["default"] == "true"
     assert props["agent_model"]["default"] == "agent/" + agent["slug"]
 
 
