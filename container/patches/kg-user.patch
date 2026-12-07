@@ -1,0 +1,27 @@
+--- a/pkg/wirepod/ttr/kgsim.go
++++ b/pkg/wirepod/ttr/kgsim.go
+@@ -151,10 +151,24 @@
+ 		PresencePenalty:     0,
+ 		Messages:            nChat,
+ 		Stream:              true,
++		User:                awSessionUser(esn),
+ 	}
+ 	return aireq
+ }
+ 
++// awSessionUser returns "vector-<ESN>" for the custom provider when chat history is
++// enabled, "" otherwise. aw patch: on the workspace Agents Platform the OpenAI `user`
++// field keys one resumable CLI session per robot. wire-pod still replays its own saved
++// history, so a backend that cannot resume keeps context; one that resumes discards the
++// replayed turns. With save_chat off no key is sent, so the robot has no memory.
++func awSessionUser(esn string) string {
++	if vars.Config().Knowledge.Provider != "custom" || !vars.Config().Knowledge.SaveChat ||
++		strings.TrimSpace(esn) == "" {
++		return ""
++	}
++	return "vector-" + strings.TrimSpace(esn)
++}
++
+ func findSentenceEnd(text string) (int, string) {
+ 	seps := []string{"...", ".'", ".\"", ".", "?", "!"}
+ 	depth := 0
