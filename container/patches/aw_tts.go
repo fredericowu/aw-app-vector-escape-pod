@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -285,6 +286,29 @@ func awSelectTTS(input string, legacy bool) string {
 	return engine
 }
 
+// awPlaybackError is the robot saying it could not play audio that OpenAI already produced.
+type awPlaybackError struct{ msg string }
+
+func (e *awPlaybackError) Error() string { return e.msg }
+
+// awTTSFallback decides what DoSayText does after an OpenAI attempt: fallback=true means speak the reply with
+// the robot voice, otherwise return ret. A playback failure on a non-English reply is never sent to the robot
+// voice (it reads Portuguese with its English voice, unintelligibly): the chunk is dropped and logged. English,
+// and OpenAI itself failing (no key, network), keep the robot-voice fallback.
+func awTTSFallback(input string, err error) (fallback bool, ret error) {
+	if !awTTSActive() {
+		return false, err
+	}
+	var pb *awPlaybackError
+	if errors.As(err, &pb) && !awIsEnglish(input) {
+		logger.Println(fmt.Sprintf("[tts] dropping chunk (lang=%s): %s", awLang(input), awRedact(err.Error())))
+		awTTSRecord(awTTSOpenAI, "chunk dropped after playback failure", err)
+		return false, nil
+	}
+	awTTSDone(awTTSOpenAI, err)
+	return err != nil, err
+}
+
 // awTTSDone logs and records the outcome of an OpenAI attempt; a non-nil err means the caller falls back.
 func awTTSDone(engine string, err error) {
 	if !awTTSActive() {
@@ -335,7 +359,7 @@ func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) erro
 				return
 			}
 			if m.GetAudioStreamPlaybackFailyer() != nil {
-				done <- fmt.Errorf("robot reported audio playback failure")
+				done <- &awPlaybackError{"robot reported audio playback failure"}
 				return
 			}
 			if err != nil {
@@ -361,16 +385,44 @@ func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) erro
 	}
 }
 
-// awSpeakPCM plays 24 kHz PCM from OpenAI on the robot (aw patch, used instead of the stock player).
+var awSpeakMu sync.Mutex
+
+// awRetryDelay is the pause before the one retry of a failed robot playback.
+const awRetryDelay = 700 * time.Millisecond
+
+// awSpeakPCM plays 24 kHz PCM from OpenAI on the robot (aw patch, used instead of the stock player). Streams
+// are serialised so a later chunk never opens while the previous one is still playing, and a robot-reported
+// playback failure is retried once on a fresh stream.
 func awSpeakPCM(robot *vector.Vector, speech []byte) error {
+	awSpeakMu.Lock()
+	defer awSpeakMu.Unlock()
 	chunks := downsample24kTo16k(speech)
 	total := 0
 	for _, c := range chunks {
 		total += len(c)
 	}
-	st, err := robot.Conn.ExternalAudioStreamPlayback(context.Background())
-	if err != nil {
-		return err
+	wait := pcmLength(make([]byte, total)) + 15*time.Second
+	return awRetryPlayback(func() error {
+		// The deadline covers Send as well as the wait for the verdict, so a robot that stops reading
+		// cannot hold awSpeakMu (and every other reply) forever.
+		ctx, cancel := context.WithTimeout(context.Background(), wait+10*time.Second)
+		defer cancel()
+		st, err := robot.Conn.ExternalAudioStreamPlayback(ctx)
+		if err != nil {
+			return err
+		}
+		return awPlayPCM(st, chunks, 25*time.Millisecond, wait)
+	}, awRetryDelay)
+}
+
+// awRetryPlayback runs play, and once more after delay when the robot reported a playback failure.
+func awRetryPlayback(play func() error, delay time.Duration) error {
+	err := play()
+	var pb *awPlaybackError
+	if errors.As(err, &pb) {
+		logger.Println("[tts] robot reported playback failure; retrying the stream once")
+		time.Sleep(delay)
+		err = play()
 	}
-	return awPlayPCM(st, chunks, 25*time.Millisecond, pcmLength(make([]byte, total))+15*time.Second)
+	return err
 }
