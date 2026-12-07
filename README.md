@@ -164,10 +164,11 @@ from the standard library, auto-detects the host's LAN IPv4 from the default rou
 that IP changes, and restarts itself if the backend dies.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/fredericowu/aw-app-vector-escape-pod/master/announcer/escapepod_announce.py -o escapepod_announce.py
+curl -fsSL https://raw.githubusercontent.com/fredericowu/aw-app-vector-escape-pod/vX.Y.Z/announcer/escapepod_announce.py -o escapepod_announce.py   # vX.Y.Z = the release you installed
 python3 escapepod_announce.py ip          # the address it will announce
 python3 escapepod_announce.py install     # start at login (launchd on macOS, systemd --user on Linux)
 python3 escapepod_announce.py status      # resolves the name and probes the robot-facing ports 80/443/8084
+python3 escapepod_announce.py doctor      # read-only: login service, sleep, LAN IP, name, ports; prints the fix for each failure
 python3 escapepod_announce.py uninstall
 ```
 
@@ -177,14 +178,16 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 
 ## Activating a Vector
 
-1. Install the app, open **Vector Escape Pod**. First run only: the wizard asks for a speech
-   language (downloads a model, one time) and the connection type (leave **Escape Pod**). The
-   robot-facing listeners on 443 and 8084 start only when the wizard finishes, so complete it
-   before anything else. It is remembered across updates and redeploys.
+The full fresh-install runbook (secrets, Whisper, backup, recovery, owner checklist) is in
+[`docs/fresh-install.md`](docs/fresh-install.md). In short:
+
+1. Install the app. First run needs no wizard click: `aw-first-run-setup.sh` sets the speech
+   language and starts the 443 and 8084 listeners (see *First-run setup*). It is remembered across
+   updates and redeploys.
 2. Announce the name from the host (above) and confirm `status` prints `name_ok: true` and
    `ports_ok: true`. From a **different** device on the LAN, `getent hosts escapepod.local` or
    `avahi-resolve -4 -n escapepod.local` must return the host's IP.
-3. Put the robot on its charger and **double-press its back button** until the key icon appears.
+3. A production Vector needs Escape Pod firmware first (see `docs/fresh-install.md` step 4; OSKR robots skip it). Put the robot on its charger and **double-press its back button** until the key icon appears.
 4. In the wire-pod UI open *Bot Setup*, connect over Bluetooth, enter the PIN shown on the robot's
    screen and its Wi-Fi, and activate. The robot then shows as connected.
 5. Say "Hey Vector, what time is it?"
@@ -210,6 +213,12 @@ waiting for the speech-model download if vosk needs one, then `/api-chipper/use_
 listeners on 443 and 8084 start without opening the web UI. It never touches a pod that is already set
 up, including one an operator put in IP mode. If wire-pod refuses a call, the log says so and the wizard
 at the app window finishes the job.
+
+## Operator CLI
+
+`aw-workspace-cli vector-escape-pod doctor|backup|restore` (shipped in `commands/`): `doctor` checks the app,
+the container, the `vector` agent, the dependent apps and the self-check row; `backup --out FILE` writes a
+0600 archive of the data dir (speech models excluded); `restore FILE --yes` needs the pod stopped or absent.
 
 ## Self-check
 
