@@ -326,7 +326,7 @@ func runAction(ctx context.Context, c *Conn, b Behavior) (string, bool, error) {
 	}
 	switch b.Target {
 	case "pop_a_wheelie":
-		r, err := c.PopAWheelie(ctx, &vectorpb.PopAWheelieRequest{ObjectId: -1, NumRetries: 1})
+		r, err := c.PopAWheelie(ctx, &vectorpb.PopAWheelieRequest{IdTag: nextIdTag(), ObjectId: -1, NumRetries: 1})
 		if err != nil {
 			return "", false, err
 		}
@@ -338,13 +338,13 @@ func runAction(ctx context.Context, c *Conn, b Behavior) (string, bool, error) {
 		}
 		return beh(r.Result)
 	case "pickup_object":
-		r, err := c.PickupObject(ctx, &vectorpb.PickupObjectRequest{ObjectId: -1, NumRetries: 1})
+		r, err := c.PickupObject(ctx, &vectorpb.PickupObjectRequest{IdTag: nextIdTag(), ObjectId: -1, NumRetries: 1})
 		if err != nil {
 			return "", false, err
 		}
 		return act(r.Result)
 	case "place_object":
-		r, err := c.PlaceObjectOnGroundHere(ctx, &vectorpb.PlaceObjectOnGroundHereRequest{NumRetries: 1})
+		r, err := c.PlaceObjectOnGroundHere(ctx, &vectorpb.PlaceObjectOnGroundHereRequest{IdTag: nextIdTag(), NumRetries: 1})
 		if err != nil {
 			return "", false, err
 		}

@@ -38,9 +38,13 @@ func (f *fakeRobot) PlayAnimation(_ context.Context, r *vectorpb.PlayAnimationRe
 	}
 	return &vectorpb.PlayAnimationResponse{Result: res}, nil
 }
-func (f *fakeRobot) PopAWheelie(context.Context, *vectorpb.PopAWheelieRequest) (*vectorpb.PopAWheelieResponse, error) {
+func (f *fakeRobot) PopAWheelie(_ context.Context, r *vectorpb.PopAWheelieRequest) (*vectorpb.PopAWheelieResponse, error) {
 	f.rec("wheelie")
-	return &vectorpb.PopAWheelieResponse{Result: &vectorpb.ActionResult{}}, nil
+	res, err := f.actionFor("wheelie", r.IdTag)
+	if err != nil {
+		return nil, err
+	}
+	return &vectorpb.PopAWheelieResponse{Result: res}, nil
 }
 func (f *fakeRobot) RollBlock(context.Context, *vectorpb.RollBlockRequest) (*vectorpb.RollBlockResponse, error) {
 	f.rec("roll")

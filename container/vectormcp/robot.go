@@ -13,12 +13,29 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
+
+// Vector rejects an action request whose id_tag is outside the SDK range ("Invalid Action tag_id"); the
+// proto default of 0 is out of range, so every action request must carry one. The official SDK reserves
+// 2000001..3000000 for SDK-originated actions.
+const (
+	idTagMin = 2000001
+	idTagMax = 3000000
+)
+
+var idTagSeq uint32
+
+// nextIdTag returns a fresh action tag in [idTagMin, idTagMax], cycling when the range is exhausted.
+func nextIdTag() int32 {
+	n := atomic.AddUint32(&idTagSeq, 1) - 1
+	return int32(idTagMin + n%(idTagMax-idTagMin+1))
+}
 
 const noRobot = "no robot paired with this pod (pair one in the Vector Escape Pod window first; pairing is browser-only)"
 

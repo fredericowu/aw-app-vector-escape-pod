@@ -407,7 +407,7 @@ func motionTools() []Tool {
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
 					defer c.stopMotors()
-					resp, err := c.DriveStraight(ctx, &vectorpb.DriveStraightRequest{SpeedMmps: float32(s), DistMm: float32(d)})
+					resp, err := c.DriveStraight(ctx, &vectorpb.DriveStraightRequest{IdTag: nextIdTag(), SpeedMmps: float32(s), DistMm: float32(d)})
 					if err != nil {
 						return nil, err
 					}
@@ -430,7 +430,7 @@ func motionTools() []Tool {
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
 					defer c.stopMotors()
-					resp, err := c.TurnInPlace(ctx, &vectorpb.TurnInPlaceRequest{AngleRad: float32(d * math.Pi / 180), SpeedRadPerSec: float32(s * math.Pi / 180), AccelRadPerSec2: 10, TolRad: 0.05})
+					resp, err := c.TurnInPlace(ctx, &vectorpb.TurnInPlaceRequest{IdTag: nextIdTag(), AngleRad: float32(d * math.Pi / 180), SpeedRadPerSec: float32(s * math.Pi / 180), AccelRadPerSec2: 10, TolRad: 0.05})
 					if err != nil {
 						return nil, err
 					}
@@ -448,7 +448,7 @@ func motionTools() []Tool {
 					return nil, err
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					resp, err := c.SetHeadAngle(ctx, &vectorpb.SetHeadAngleRequest{AngleRad: float32(d * math.Pi / 180), MaxSpeedRadPerSec: 10, AccelRadPerSec2: 10})
+					resp, err := c.SetHeadAngle(ctx, &vectorpb.SetHeadAngleRequest{IdTag: nextIdTag(), AngleRad: float32(d * math.Pi / 180), MaxSpeedRadPerSec: 10, AccelRadPerSec2: 10})
 					if err != nil {
 						return nil, err
 					}
@@ -466,7 +466,7 @@ func motionTools() []Tool {
 					return nil, err
 				}
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					resp, err := c.SetLiftHeight(ctx, &vectorpb.SetLiftHeightRequest{HeightMm: float32(h), MaxSpeedRadPerSec: 10, AccelRadPerSec2: 10})
+					resp, err := c.SetLiftHeight(ctx, &vectorpb.SetLiftHeightRequest{IdTag: nextIdTag(), HeightMm: float32(h), MaxSpeedRadPerSec: 10, AccelRadPerSec2: 10})
 					if err != nil {
 						return nil, err
 					}
