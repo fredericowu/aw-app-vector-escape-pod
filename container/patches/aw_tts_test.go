@@ -209,13 +209,17 @@ type fakeStream struct {
 	sendErr  error
 	sendAt   int // fail the nth Send (1-based); 0 = never
 	sends    int
+	sent     [][]byte // audio chunks passed to Send
 	resp     []*vectorpb.ExternalAudioStreamResponse
 	recvErr  error
 	recvWait chan struct{}
 }
 
-func (f *fakeStream) Send(*vectorpb.ExternalAudioStreamRequest) error {
+func (f *fakeStream) Send(r *vectorpb.ExternalAudioStreamRequest) error {
 	f.sends++
+	if c := r.GetAudioStreamChunk(); c != nil {
+		f.sent = append(f.sent, c.AudioChunkSamples)
+	}
 	if f.sendAt != 0 && f.sends == f.sendAt {
 		return f.sendErr
 	}
