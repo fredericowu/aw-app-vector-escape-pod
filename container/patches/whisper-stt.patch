@@ -115,7 +115,7 @@
  func pcm2wav(in io.Reader) []byte {
  
  	// Output file.
-@@ -99,56 +186,83 @@
+@@ -99,59 +186,86 @@
  	return sb.String()
  }
  
@@ -219,7 +219,11 @@
 +			return "", fail("read audio stream", strings.Split(vars.Config().STT.Language, "-")[0], 0, 0, err.Error())
  		}
  		// has to be split into 320 []byte chunks for VAD
- 		speechIsDone, _ = req.DetectEndOfSpeech()
+-		speechIsDone, _ = req.DetectEndOfSpeech()
++		speechIsDone, _ = awDetectEndOfSpeech(&req)
+ 		if speechIsDone {
+ 			break
+ 		}
 @@ -161,7 +275,16 @@
  	pcmBufTo.Write(req.DecodedMicData)
  	pcmBuf := pcm2wav(pcmBufTo.BytesReader())
