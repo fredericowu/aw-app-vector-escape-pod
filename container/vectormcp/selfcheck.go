@@ -249,6 +249,7 @@ func (a *App) selfChecks(ctx context.Context) []Check {
 				"check that the robot is on its charger and on the same network as the pod, and that robot_ip is correct"))
 		}
 	}
+	add(a.eventChecks()...)
 	return cs
 }
 

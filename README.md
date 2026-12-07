@@ -53,6 +53,9 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 |  | `robot_connection_test` | TCP 443 + direct gRPC + wire-pod conn test; names the NAT failure |
 |  | `get_status` | Online, firmware, battery, charger, picked up, cliff, touch, head/lift, pose |
 |  | `get_battery` | Level, volts, charging, on charger |
+|  | `subscribe_events` | Wake this agent session on charger, pick-up, cliff and battery events |
+|  | `unsubscribe_events` | End a subscription and revoke its wake grant |
+|  | `list_event_subscriptions` | Subscriptions, delivery state, local low-battery fallback |
 |  | `get_sensors` | Touch, proximity, cliff/held flags, accel, gyro, wheel speeds |
 |  | `get_lifetime_stats` | Lifetime statistics jdoc |
 | Settings | `get_location` | Configured city resolved to latitude/longitude for weather (Open-Meteo geocoding) |
@@ -112,6 +115,19 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 Weather and LLM keys are passed as tool arguments by the calling agent (the pod cannot read the workspace secret
 store); they are masked in tool output and never logged, but they do appear in the caller's transcript.
 Examples use `192.168.1.50`; nothing installation-specific is committed.
+
+### Event subscriptions and the low-battery fallback
+
+`subscribe_events` registers a per-session wake grant on Agents Platform (`POST /v1/session-wake-grants`, key from
+`events_api_key`, else `agent_api_key`) and the pod then watches the robot over one long-lived connection, only while
+a subscription exists. Detected edges (debounced, hysteresis, cooldown) go to a persisted outbox
+(`<state>/events.json`) and are delivered with a stable event id, so a restart or retry never wakes twice.
+Rejected or expired deliveries show in `list_event_subscriptions` and the self-check.
+
+Local fallback (owner decision D1): robot low and off the charger for 2 minutes -> the pod speaks a prompt (max 3,
+10 min apart); if no agent was woken by that low episode it also ends agent-started behaviour and calls
+`DriveOnCharger` (max 3 tries, 5 min apart), never while picked up or at a cliff. The result is in the self-check.
+`VECTORMCP_LOW_FALLBACK=off` disables the whole fallback, `VECTORMCP_AUTODOCK=off` only the driving.
 
 ### Battery block and low-battery guard
 

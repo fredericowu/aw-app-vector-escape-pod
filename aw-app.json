@@ -59,7 +59,8 @@
       "AW_KG_ROBOT_NAME": "${config.robot_name}",
       "AW_KG_INTENTGRAPH": "${config.kg_intentgraph}",
       "AW_KG_SAVE_CHAT": "${config.kg_save_chat}",
-      "VECTORMCP_PORT": "8765"
+      "VECTORMCP_PORT": "8765",
+      "AW_EVENTS_API_KEY": "${config.events_api_key}"
     },
     "volumes": [
       {
@@ -285,7 +286,10 @@
         "wirepod_set_knowledge_graph",
         "wirepod_set_stt",
         "wirepod_set_weather",
-        "wirepod_version"
+        "wirepod_version",
+        "subscribe_events",
+        "unsubscribe_events",
+        "list_event_subscriptions"
       ],
       "profiles": {
         "vector": {
@@ -359,7 +363,10 @@
             "wirepod_set_stt",
             "wirepod_set_weather",
             "wirepod_version",
-            "load_skill"
+            "load_skill",
+            "subscribe_events",
+            "unsubscribe_events",
+            "list_event_subscriptions"
           ]
         },
         "vector-voice": {
@@ -411,7 +418,10 @@
             "list_robots",
             "take_photo",
             "get_photo",
-            "list_photos"
+            "list_photos",
+            "subscribe_events",
+            "unsubscribe_events",
+            "list_event_subscriptions"
           ]
         }
       }
@@ -534,6 +544,13 @@
         "x-secret": true,
         "title": "Agents Platform API key",
         "description": "Workspace-bound ApiKey for the 'vector' agent (POST /api/api-keys with workspace set; an unbound key returns an opaque 500). Kept in app config, never printed."
+      },
+      "events_api_key": {
+        "type": "string",
+        "default": "",
+        "x-secret": true,
+        "title": "Event wake API key",
+        "description": "Optional ApiKey used to register wake grants and post Vector events to Agents Platform (subscribe_events). Empty uses the Agents Platform API key above. Workspace-bound, kept in app config, never printed."
       },
       "agent_model": {
         "type": "string",

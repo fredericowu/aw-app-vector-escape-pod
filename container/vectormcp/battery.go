@@ -96,19 +96,26 @@ func (a *App) reading(ctx context.Context, args Args, fresh bool) (string, batte
 		c.Close()
 	}
 
+	ne, ok := bc.store(r.Esn, b, err)
+	return r.Esn, ne, ok
+}
+
+// store records one battery read (or its failure) for a robot and returns the resulting entry. The event
+// monitor feeds the same cache, so tool calls reuse its reading instead of dialing the robot again.
+func (bc *batteryCache) store(esn string, b *vectorpb.BatteryStateResponse, err error) (batteryEntry, bool) {
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
 	n := &batteryEntry{at: time.Now()}
-	if old := bc.last[r.Esn]; old != nil {
+	if old := bc.last[esn]; old != nil {
 		n.offSince = old.offSince
 	}
 	if err != nil || b == nil {
 		// keep the old off-dock clock and old values for context, but mark the reading unusable
-		if old := bc.last[r.Esn]; old != nil {
+		if old := bc.last[esn]; old != nil {
 			n.level, n.volts, n.charging, n.onPlatform = old.level, old.volts, old.charging, old.onPlatform
 		}
-		bc.last[r.Esn] = n
-		return r.Esn, *n, false
+		bc.last[esn] = n
+		return *n, false
 	}
 	n.ok, n.level, n.volts, n.charging, n.onPlatform = true, levelName(b.BatteryLevel), float64(b.BatteryVolts), b.IsCharging, b.IsOnChargerPlatform
 	switch {
@@ -117,8 +124,8 @@ func (a *App) reading(ctx context.Context, args Args, fresh bool) (string, batte
 	case n.offSince.IsZero():
 		n.offSince = n.at
 	}
-	bc.last[r.Esn] = n
-	return r.Esn, *n, true
+	bc.last[esn] = n
+	return *n, true
 }
 
 // isLow reports whether the reading counts as low and not charging.
@@ -155,7 +162,8 @@ func (t Tool) hasSerial() bool {
 }
 
 // batteryExempt tools already report the battery themselves, or must never wait on an extra robot dial.
-var batteryExempt = map[string]bool{"get_battery": true, "get_status": true, "stop": true, "stop_behavior": true}
+var batteryExempt = map[string]bool{"get_battery": true, "get_status": true, "stop": true, "stop_behavior": true,
+	"subscribe_events": true, "unsubscribe_events": true, "list_event_subscriptions": true}
 
 // motionGuarded reports whether the call moves the robot's body: the tools below and every non-safe behavior
 // except docking. go_to_charger, stop, get_status and take_photo are never guarded.

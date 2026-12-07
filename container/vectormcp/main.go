@@ -75,6 +75,7 @@ type App struct {
 	animMu     sync.Mutex
 	animMem    map[string][]string
 	battery    *batteryCache
+	events     *eventsRT
 }
 
 func NewApp() *App {
@@ -96,11 +97,12 @@ func NewApp() *App {
 		animMem:    map[string][]string{},
 		battery:    newBatteryCache(),
 	}
-	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools()} {
+	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools(), eventTools()} {
 		for _, t := range g {
 			a.tools[t.Name] = t
 		}
 	}
+	a.events = newEventsRT(a)
 	return a
 }
 
@@ -207,6 +209,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streamable HTTP: POST JSON-RPC to /mcp", http.StatusMethodNotAllowed)
 		return
 	}
+	r = r.WithContext(context.WithValue(r.Context(), callerRunKey, r.Header.Get("x-aw-caller-run-id")))
 	body, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
 	if err != nil {
 		http.Error(w, "read error", http.StatusBadRequest)
@@ -258,6 +261,7 @@ func main() {
 	log.Printf("vectormcp listening on %s", addr)
 	app := NewApp()
 	go app.warmAnimations(context.Background(), 2*time.Minute)
+	app.events.start(context.Background())
 	srv := &http.Server{Addr: addr, Handler: app, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
