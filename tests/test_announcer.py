@@ -301,3 +301,127 @@ def test_service_argv_pins_ip_only_when_given():
     assert "--ip" not in ea.service_argv(a, Path("/s.py"))
     a = ea.build_parser().parse_args(["install", "--ip", "192.168.1.50"])
     assert ea.service_argv(a, Path("/s.py"))[-2:] == ["--ip", "192.168.1.50"]
+
+
+# --- doctor -----------------------------------------------------------------
+
+class Done:
+    def __init__(self, rc=0, out=""):
+        self.returncode, self.stdout = rc, out
+
+
+PMSET_AWAKE = " Sleep On Power Button 1\n sleep                0\n displaysleep         10\n"
+PMSET_SLEEPY = " sleep                1 (sleep prevented by powerd)\n displaysleep 10\n"
+
+
+def doctor_env(monkeypatch, resolved, open_ports):
+    monkeypatch.setattr(ea, "resolve_ip", lambda explicit: "192.168.1.50")
+    monkeypatch.setattr(ea, "lookup", lambda name: resolved)
+    monkeypatch.setattr(ea, "probe", lambda ip, port, timeout=2.0: port in open_ports)
+
+
+def args_for():
+    return ea.build_parser().parse_args(["doctor"])
+
+
+def by_id(checks):
+    return {c["id"]: c for c in checks}
+
+
+def test_macos_command_construction_is_read_only():
+    assert ea.service_status_argv("Darwin")[:2] == ["launchctl", "print"]
+    assert ea.service_status_argv("Darwin")[2].endswith("/" + ea.LABEL)
+    assert ea.service_status_argv("Linux") == ["systemctl", "--user", "is-enabled", ea.UNIT]
+    assert ea.sleep_status_argv("Darwin") == ["pmset", "-g"]
+    assert ea.sleep_status_argv("Linux") is None
+    for argv in (ea.service_status_argv("Darwin"), ea.sleep_status_argv("Darwin")):
+        assert not {"bootstrap", "bootout", "-a", "disable", "enable"} & set(argv)
+
+
+def test_parse_pmset_sleep():
+    assert ea.parse_pmset_sleep(PMSET_AWAKE) == 0
+    assert ea.parse_pmset_sleep(PMSET_SLEEPY) == 1
+    assert ea.parse_pmset_sleep("nothing here") is None
+
+
+def test_doctor_healthy_mac(monkeypatch):
+    doctor_env(monkeypatch, ["192.168.1.50"], {80, 443, 8084})
+    seen = []
+
+    def runner(argv):
+        seen.append(argv)
+        return Done(0, PMSET_AWAKE if argv[0] == "pmset" else "")
+
+    checks = ea.doctor_checks(args_for(), "Darwin", runner)
+    assert all(c["ok"] for c in checks) and not any(c["fix"] for c in checks)
+    assert [a[0] for a in seen] == ["launchctl", "pmset"]
+
+
+def test_doctor_reports_each_problem_with_a_fix(monkeypatch):
+    doctor_env(monkeypatch, [], {80})
+    checks = by_id(ea.doctor_checks(
+        args_for(), "Darwin",
+        lambda argv: Done(113) if argv[0] == "launchctl" else Done(0, PMSET_SLEEPY)))
+    for cid in ("name", "port_443", "port_8084", "login_service", "mac_sleep"):
+        assert not checks[cid]["ok"] and checks[cid]["fix"], cid
+    assert checks["port_80"]["ok"]
+    assert "pmset -a sleep 0" in checks["mac_sleep"]["fix"]
+
+
+def test_doctor_linux_has_no_sleep_row(monkeypatch):
+    doctor_env(monkeypatch, ["192.168.1.50"], {80, 443, 8084})
+    checks = by_id(ea.doctor_checks(args_for(), "Linux", lambda argv: Done(0, "enabled\n")))
+    assert "mac_sleep" not in checks and checks["login_service"]["ok"]
+
+
+def test_doctor_missing_tool_is_a_failed_row_not_a_crash(monkeypatch):
+    doctor_env(monkeypatch, ["192.168.1.50"], {80, 443, 8084})
+    checks = by_id(ea.doctor_checks(args_for(), "Linux", lambda argv: None))
+    assert not checks["login_service"]["ok"]
+
+
+def test_doctor_cli_prints_fixes_and_never_runs_them(monkeypatch, capsys):
+    doctor_env(monkeypatch, [], set())
+    monkeypatch.setattr(ea.platform, "system", lambda: "Darwin")
+    calls = []
+    monkeypatch.setattr(ea, "run_quiet", lambda argv, timeout=8: calls.append(argv) or Done(113))
+    rc, out, err = run(["doctor"], capsys)
+    assert rc == 1
+    assert json.loads(out)["ok"] is False
+    assert "fix name:" in err and "fix login_service:" in err
+    assert all(a[0] in ("launchctl", "pmset") for a in calls)
+
+
+@pytest.mark.parametrize("state", ["enabled-runtime", "static", "disabled", ""])
+def test_doctor_linux_only_persistent_enablement_is_healthy(monkeypatch, state):
+    doctor_env(monkeypatch, ["192.168.1.50"], {80, 443, 8084})
+    checks = by_id(ea.doctor_checks(args_for(), "Linux", lambda argv: Done(0, state + "\n")))
+    assert not checks["login_service"]["ok"]
+
+
+def test_doctor_without_a_lan_ip_still_runs_host_checks(monkeypatch, capsys):
+    def boom(explicit):
+        raise ea.AnnounceError("no default route, cannot detect the LAN IP; pass --ip")
+    monkeypatch.setattr(ea, "resolve_ip", boom)
+    monkeypatch.setattr(ea.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(ea, "run_quiet", lambda argv, timeout=8: Done(0, PMSET_SLEEPY))
+    rc, out, err = run(["doctor"], capsys)
+    report = json.loads(out)
+    checks = by_id(report["checks"])
+    assert rc == 1 and report["ok"] is False
+    assert not checks["lan_ip"]["ok"] and not checks["name"]["ok"]
+    assert "mac_sleep" in checks and "login_service" in checks
+
+
+def test_install_rerun_from_the_installed_copy_does_not_copy_onto_itself(monkeypatch, tmp_path):
+    install = tmp_path / "pod"
+    install.mkdir()
+    script = install / "escapepod_announce.py"
+    script.write_text("#!/usr/bin/env python3\n")
+    monkeypatch.setattr(ea, "INSTALL_DIR", install)
+    monkeypatch.setattr(ea, "__file__", str(script))
+    monkeypatch.setattr(ea, "check_backend", lambda system: None)
+    monkeypatch.setattr(ea, "sh", lambda argv, dry, check=True: 0)
+    monkeypatch.setattr(ea.Path, "home", classmethod(lambda cls: tmp_path))
+    args = ea.build_parser().parse_args(["install"])
+    assert ea.cmd_install(args, "Linux") == 0
