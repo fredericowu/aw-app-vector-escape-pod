@@ -322,3 +322,12 @@ func TestRetryPlaybackOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayPCMFailureIsATypedPlaybackError(t *testing.T) {
+	st := &fakeStream{resp: []*vectorpb.ExternalAudioStreamResponse{playbackMsg(false)}}
+	err := awPlayPCM(st, [][]byte{make([]byte, 1024)}, 0, 50*time.Millisecond)
+	var pb *awPlaybackError
+	if !errors.As(err, &pb) {
+		t.Fatalf("robot playback failure must be an *awPlaybackError (retry/drop decisions key on it), got %T %v", err, err)
+	}
+}

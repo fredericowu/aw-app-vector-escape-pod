@@ -359,7 +359,7 @@ func awPlayPCM(st awAudioStream, chunks [][]byte, pace, wait time.Duration) erro
 				return
 			}
 			if m.GetAudioStreamPlaybackFailyer() != nil {
-				done <- fmt.Errorf("robot reported audio playback failure")
+				done <- &awPlaybackError{"robot reported audio playback failure"}
 				return
 			}
 			if err != nil {
@@ -403,7 +403,11 @@ func awSpeakPCM(robot *vector.Vector, speech []byte) error {
 	}
 	wait := pcmLength(make([]byte, total)) + 15*time.Second
 	return awRetryPlayback(func() error {
-		st, err := robot.Conn.ExternalAudioStreamPlayback(context.Background())
+		// The deadline covers Send as well as the wait for the verdict, so a robot that stops reading
+		// cannot hold awSpeakMu (and every other reply) forever.
+		ctx, cancel := context.WithTimeout(context.Background(), wait+10*time.Second)
+		defer cancel()
+		st, err := robot.Conn.ExternalAudioStreamPlayback(ctx)
 		if err != nil {
 			return err
 		}
