@@ -105,6 +105,23 @@ var behaviorCatalog = []Behavior{
 		What: "Vector takes a photo and stores it on the robot (use take_photo to see a frame right away).", Needs: "Nothing.", Aliases: al("selfie")},
 }
 
+// animAvailability reports whether an animation behavior can run on a robot, from the cached animation list only
+// (no robot call). "unknown" when no list is cached, so an unreachable or never-queried robot keeps the behavior
+// advertised as before; "unavailable" only when a cached list has no matching animation.
+func animAvailability(b Behavior, names []string, pickErr error) map[string]any {
+	if pickErr != nil {
+		return map[string]any{"availability": "unknown", "availability_note": "no robot selected: " + pickErr.Error()}
+	}
+	if names == nil {
+		return map[string]any{"availability": "unknown", "availability_note": "no cached animation list for this robot; list_animations or a first do_behavior fills it"}
+	}
+	if an, ok := resolveAnim(names, b.Anim); ok {
+		return map[string]any{"availability": "available", "animation": an}
+	}
+	return map[string]any{"availability": "unavailable",
+		"availability_note": fmt.Sprintf("none of the %d cached animations matches %v; the cache can predate a firmware update, so list_animations {refresh:true} before concluding the firmware lacks it (do_behavior also refreshes once before refusing)", len(names), b.Anim)}
+}
+
 func al(csv string) []string { return strings.Split(csv, ",") }
 
 func normBehavior(s string) string {
@@ -166,12 +183,17 @@ func safetyGate(ctx context.Context, c *Conn, b Behavior) error {
 
 func behaviorTools() []Tool {
 	return []Tool{
-		{"list_behaviors", "List what Vector can do on request: emotions (happy, sad, angry, scared, love...), tricks (backflip, dance), games (blackjack, fist bump, any game), cube actions (wheelie, roll, pick up), charger, explore. Each entry has name, kind, risk (safe|motion|driving), prerequisites and aliases. Optional category/filter; with check=true also reports whether the robot is ready now (on charger, picked up, cliff). Example: {\"category\":\"game\"}.",
+		{"list_behaviors", "List what Vector can do on request: emotions (happy, sad, angry, scared, love...), tricks (backflip, dance), games (blackjack, fist bump, any game), cube actions (wheelie, roll, pick up), charger, explore. Each entry has name, kind, risk (safe|motion|driving), prerequisites and aliases. Animation-based entries carry availability (available|unavailable|unknown) from the robot's cached animation list: unavailable means the cached list has no matching animation (refresh with list_animations refresh=true if the firmware may have changed). Optional category/filter; with check=true also reports whether the robot is ready now (on charger, picked up, cliff). Example: {\"category\":\"game\"}.",
 			schema(true, nil, map[string]any{"category": enum("Limit to one category", "emotion", "trick", "game", "cube", "charger", "explore", "system"), "filter": str("Case-insensitive substring of name or description"), "check": boolean("Also read the robot's current readiness (needs the robot online)")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
 				f := strings.ToLower(args.Str("filter"))
 				cat := args.Str("category")
 				var out []map[string]any
+				var anims []string // cached list of the target robot, nil when unknown
+				r, pickErr := a.pick(args.Str("serial"))
+				if pickErr == nil {
+					anims = a.cachedAnimations(r.Esn)
+				}
 				for _, b := range behaviorCatalog {
 					if cat != "" && b.Category != cat {
 						continue
@@ -179,8 +201,14 @@ func behaviorTools() []Tool {
 					if f != "" && !strings.Contains(strings.ToLower(b.Name+" "+b.What), f) {
 						continue
 					}
-					out = append(out, map[string]any{"name": b.Name, "category": b.Category, "kind": b.Kind, "risk": b.Risk,
-						"what": b.What, "needs": b.Needs, "aliases": b.Aliases, "needs_confirm": b.Risk != riskSafe})
+					e := map[string]any{"name": b.Name, "category": b.Category, "kind": b.Kind, "risk": b.Risk,
+						"what": b.What, "needs": b.Needs, "aliases": b.Aliases, "needs_confirm": b.Risk != riskSafe}
+					if b.Kind == kindAnim {
+						for k, v := range animAvailability(b, anims, pickErr) {
+							e[k] = v
+						}
+					}
+					out = append(out, e)
 				}
 				res := map[string]any{"count": len(out), "behaviors": out,
 					"how": "do_behavior {name, confirm:true for motion/driving}; stop_behavior ends a running one"}
