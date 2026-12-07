@@ -99,7 +99,9 @@ func (a *App) fetchAnimations(ctx context.Context, c *Conn) ([]string, error) {
 	return nil, last
 }
 
-// animations returns the robot's animation names, from cache when there is one (refresh=true bypasses it).
+// animations returns the robot's animation names. cached=true only when served straight from the cache with no robot call;
+// when a live lookup was attempted (even if it failed and an older list is returned) cached=false.
+// refresh=true bypasses the cache and returns the live error instead of falling back.
 func (a *App) animations(ctx context.Context, c *Conn, refresh bool) (names []string, cached bool, err error) {
 	if !refresh {
 		if n := a.cachedAnimations(c.Robot.Esn); n != nil {
@@ -108,10 +110,14 @@ func (a *App) animations(ctx context.Context, c *Conn, refresh bool) (names []st
 	}
 	n, err := a.fetchAnimations(ctx, c)
 	if err != nil {
-		if old := a.cachedAnimations(c.Robot.Esn); old != nil {
-			return old, true, nil
+		err = fmt.Errorf("the robot did not return its animation list after %d tries (%v); it is cached once one succeeds, so retry in a minute", listAnimAttempts, err)
+		if refresh {
+			return nil, false, err // an explicit refresh must not silently answer with the old list
 		}
-		return nil, false, fmt.Errorf("the robot did not return its animation list after %d tries (%v); it is cached once one succeeds, so retry in a minute", listAnimAttempts, err)
+		if old := a.cachedAnimations(c.Robot.Esn); old != nil {
+			return old, false, nil // cached=false: a live lookup was attempted, callers must re-check safety
+		}
+		return nil, false, err
 	}
 	return n, false, nil
 }
