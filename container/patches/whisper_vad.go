@@ -18,12 +18,12 @@ import (
 )
 
 const (
-	vadFrameMs         = 10   // SplitVAD yields 320-byte chunks: 160 samples at 16 kHz
-	defaultEndSilence  = 800  // ms; wire-pod's hardcoded value is 230
-	minEndSilence      = 100  // ms
-	maxEndSilence      = 5000 // ms
-	minActiveFrames    = 18   // wire-pod requires more than this many speech frames before it can end
-	startActiveFrames  = 5
+	vadFrameMs        = 10   // SplitVAD yields 320-byte chunks: 160 samples at 16 kHz
+	defaultEndSilence = 800  // ms; wire-pod's hardcoded value is 230
+	minEndSilence     = 100  // ms
+	maxEndSilence     = 5000 // ms
+	minActiveFrames   = 18   // wire-pod requires more than this many speech frames before it can end
+	startActiveFrames = 5
 )
 
 // endSilenceFrames returns the number of consecutive silent 10 ms frames that end an utterance.
