@@ -37,11 +37,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends libopus-dev pkg
 COPY --from=wirepod /opt/wire-pod/chipper/ /src/
 # libvosk (header + lib) for the patched default vosk binary built below.
 COPY --from=wirepod /opt/vosk/libvosk /opt/vosk/libvosk
-COPY patches/whisper-stt.patch patches/tts-service.patch patches/ttr-accents.patch patches/intent-match.patch /tmp/
+COPY patches/whisper-stt.patch patches/tts-service.patch patches/ttr-accents.patch patches/intent-match.patch patches/kg-user.patch /tmp/
 COPY patches/whisper_aw_test.go patches/whisper_vad.go patches/whisper_vad_test.go /src/pkg/wirepod/stt/whisper/
 # aw_tts.go is new code in wire-pod's ttr package; tts-service.patch hooks it into DoSayText.
-COPY patches/aw_tts.go patches/aw_tts_test.go patches/kgsim_aw_test.go patches/aw_intent.go patches/aw_intent_test.go /src/pkg/wirepod/ttr/
-RUN git apply /tmp/whisper-stt.patch /tmp/tts-service.patch /tmp/ttr-accents.patch /tmp/intent-match.patch \
+COPY patches/aw_tts.go patches/aw_tts_test.go patches/kgsim_aw_test.go patches/aw_intent.go patches/aw_intent_test.go patches/kg_user_aw_test.go /src/pkg/wirepod/ttr/
+RUN git apply /tmp/whisper-stt.patch /tmp/tts-service.patch /tmp/ttr-accents.patch /tmp/intent-match.patch /tmp/kg-user.patch \
     && CGO_ENABLED=1 go test -tags nolibopusfile ./pkg/wirepod/stt/whisper/ ./pkg/wirepod/ttr/ \
     && CGO_ENABLED=1 go build -tags nolibopusfile -trimpath -ldflags="-s -w" -o /chipper-whisper ./cmd/experimental/whisper \
     && CGO_ENABLED=1 CGO_CFLAGS=-I/opt/vosk/libvosk CGO_LDFLAGS="-L/opt/vosk/libvosk -lvosk -ldl -lpthread" \
