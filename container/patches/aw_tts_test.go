@@ -1,6 +1,8 @@
 package wirepod_ttr
 
 import (
+	"encoding/binary"
+	"math"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -329,5 +331,141 @@ func TestPlayPCMFailureIsATypedPlaybackError(t *testing.T) {
 	var pb *awPlaybackError
 	if !errors.As(err, &pb) {
 		t.Fatalf("robot playback failure must be an *awPlaybackError (retry/drop decisions key on it), got %T %v", err, err)
+	}
+}
+
+func pcm(samples ...int16) []byte {
+	b := make([]byte, 2*len(samples))
+	for i, v := range samples {
+		binary.LittleEndian.PutUint16(b[2*i:], uint16(v))
+	}
+	return b
+}
+
+func samples(b []byte) []int16 {
+	out := make([]int16, len(b)/2)
+	for i := range out {
+		out[i] = int16(binary.LittleEndian.Uint16(b[2*i:]))
+	}
+	return out
+}
+
+func TestGainDBDefaultAndClamp(t *testing.T) {
+	cases := map[string]float64{
+		"": 6, "  ": 6, "abc": 6, "NaN": 6, "Inf": 6, "-Inf": 6,
+		"6": 6, "0": 0, "3.5": 3.5, " 9 ": 9, "12": 12,
+		"-4": 0, "13": 12, "100": 12,
+	}
+	for in, want := range cases {
+		t.Setenv("AW_TTS_GAIN_DB", in)
+		if got := awTTSGainDB(); got != want {
+			t.Errorf("AW_TTS_GAIN_DB=%q: got %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestApplyVolumeZeroGainIsStockOutput(t *testing.T) {
+	in := pcm(0, 1000, -1000, 7000, 10000, -10000, 32767)
+	if got, want := awApplyVolume(in, 0), increaseVolume(in, 5); string(got) != string(want) {
+		t.Errorf("0 dB must equal wire-pod's increaseVolume: %v vs %v", samples(got), samples(want))
+	}
+}
+
+// At max gain every loud input is far past the knee; distinct inputs must still encode to distinct PCM.
+func TestApplyVolumeMaxGainKeepsLoudInputsDistinct(t *testing.T) {
+	for _, db := range []float64{6, 12} {
+		out := samples(awApplyVolume(pcm(19000, 20000, 21000, 25000, 30000, 32767), db))
+		for i := 1; i < len(out); i++ {
+			if out[i] <= out[i-1] {
+				t.Errorf("%v dB: flat top, output %v not strictly increasing", db, out)
+				break
+			}
+		}
+		if out[len(out)-1] >= 32767 {
+			t.Errorf("%v dB: peak reached full scale: %v", db, out)
+		}
+	}
+}
+
+func TestApplyVolumeBoostsAndStaysInBounds(t *testing.T) {
+	in := pcm(0, 100, -100, 32767, -32768, 30000)
+	out := samples(awApplyVolume(in, 6))
+	if out[0] != 0 {
+		t.Errorf("silence must stay silent, got %d", out[0])
+	}
+	// 100/32768 x 5 x 1.995 is ~1 FS * 0.03, below the knee: only scaled.
+	if out[1] < 990 || out[1] > 1010 || out[2] != -out[1] {
+		t.Errorf("quiet sample not scaled by x5 + 6 dB: %d %d", out[1], out[2])
+	}
+	for i, v := range out {
+		if v > 32767 || v < -32767 {
+			t.Errorf("sample %d outside limiter bounds: %d", i, v)
+		}
+	}
+	if samples(in)[3] != 32767 {
+		t.Error("input was modified in place")
+	}
+	if len(awApplyVolume(append(pcm(100), 0x7f), 6)) != 3 {
+		t.Error("trailing odd byte must pass through")
+	}
+}
+
+func TestSoftClipIsMonotonicAndBounded(t *testing.T) {
+	for _, gain := range []float64{5, 5 * 1.995, 5 * 3.98} {
+		prev := -2.0
+		for x := -1.0; x <= 1.0; x += 0.0005 {
+			y := awSoftClip(x, gain)
+			if y < prev || math.Abs(y) > 1 {
+				t.Fatalf("gain %v: x=%v y=%v prev=%v", gain, x, y, prev)
+			}
+			prev = y
+		}
+	}
+}
+
+// Through the real wire-pod resampler: peaks that stock x5 hard-clips to the same 32767 must stay distinct.
+func TestChunksKeepPeaksThatStockVolumeClips(t *testing.T) {
+	n := 24 * 300 // 24 kHz, 300 ms of a DC-ish step so the low-pass filter settles
+	mk := func(level int16) []byte {
+		s := make([]int16, n)
+		for i := range s {
+			s[i] = level
+		}
+		return pcm(s...)
+	}
+	peak := func(chunks [][]byte) int16 {
+		var m int16
+		for _, c := range chunks {
+			for _, v := range samples(c) {
+				if v > m {
+					m = v
+				}
+			}
+		}
+		return m
+	}
+	stockLo, stockHi := peak(awChunks24kTo16k(mk(7000), 0)), peak(awChunks24kTo16k(mk(10000), 0))
+	if stockLo != 32767 || stockHi != 32767 {
+		t.Fatalf("premise: stock x5 should clip both to 32767, got %d %d", stockLo, stockHi)
+	}
+	lo, hi := peak(awChunks24kTo16k(mk(7000), 6)), peak(awChunks24kTo16k(mk(10000), 6))
+	if lo >= hi {
+		t.Errorf("6 dB: peaks 7000/10000 flattened to %d/%d", lo, hi)
+	}
+	for _, c := range awChunks24kTo16k(mk(7000), 6) {
+		if len(c) != 1024 {
+			t.Fatalf("chunk size %d, want 1024", len(c))
+		}
+	}
+}
+
+func TestPlayPCMSendsChunksUnchanged(t *testing.T) {
+	chunks := [][]byte{pcm(1000, -1000), pcm(5000)}
+	st := &fakeStream{resp: []*vectorpb.ExternalAudioStreamResponse{playbackMsg(true)}}
+	if err := awPlayPCM(st, chunks, 0, 50*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.sent) != 2 || samples(st.sent[0])[0] != 1000 || samples(st.sent[1])[0] != 5000 {
+		t.Errorf("awPlayPCM must not alter audio: %v", st.sent)
 	}
 }

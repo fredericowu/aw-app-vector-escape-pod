@@ -46,6 +46,7 @@
       "WIREPOD_STT_LANGUAGE": "${config.stt_language}",
       "AW_TTS_SERVICE": "${config.tts_service}",
       "AW_TTS_VOICE": "${config.tts_voice}",
+      "AW_TTS_GAIN_DB": "${config.tts_gain_db}",
       "WIREPOD_USE_INBUILT_BLE": "false",
       "DISABLE_MDNS": "${config.disable_mdns}",
       "TZ": "${config.timezone}",
@@ -464,6 +465,12 @@
         "default": "onyx",
         "title": "OpenAI voice",
         "description": "Voice used when a reply is spoken with OpenAI text-to-speech. Changing it recreates the container."
+      },
+      "tts_gain_db": {
+        "type": "string",
+        "default": "6",
+        "title": "Spoken reply gain (dB)",
+        "description": "Loudness boost for OpenAI spoken replies, 0 to 12 dB (values outside are clamped; empty or invalid uses 6). Applied together with wire-pod's own volume step, through a soft-clip limiter so loud peaks do not distort. 0 keeps wire-pod's stock loudness. Changing it recreates the container."
       },
       "disable_mdns": {
         "type": "string",

@@ -184,6 +184,7 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | `openai_api_key` | empty | secret; needed for `whisper`. Audio is sent to OpenAI. Empty key: the pod logs an error and falls back to vosk |
 | `tts_service` | `auto` | how replies are spoken: `vector` (robot voice, English only), `openai` (OpenAI TTS always) or `auto` (OpenAI for every language, English included; the robot voice only if the OpenAI call fails). Needs `stt_service=whisper` |
 | `tts_voice` | `onyx` | OpenAI voice: `onyx`, `alloy`, `nova`, `fable`, `shimmer`, `echo` |
+| `tts_gain_db` | `6` | loudness boost in dB for OpenAI spoken replies, clamped to `0`..`12` (`0` = wire-pod's stock loudness; empty or invalid = `6`). Applied inside wire-pod's volume step, through a soft-clip limiter |
 | `kg_intentgraph` | `true` | wire-pod `intentgraph` when `agent_answers` is on; re-applied on every start |
 | `disable_mdns` | `true` | `false` only for a host-networked Linux container |
 | `timezone` | `UTC` | pod timezone |
@@ -264,6 +265,10 @@ authenticates with the Knowledge Graph key (here the Agents Platform key, which 
   that rejects the audio counts as a failure too, so `openai_ok` only counts replies the robot confirmed.
 - The speech model is `tts-1`. If OpenAI retires it, set the container env `AW_TTS_MODEL` (for example
   `gpt-4o-mini-tts`) without a rebuild; until then failures fall back to the robot voice.
+- `tts_gain_db` (env `AW_TTS_GAIN_DB`, default 6, clamped 0..12) is a boost on top of wire-pod's own x5 volume step.
+  wire-pod hard-clips at that step, so `aw_tts.go` replaces it: same downsample and low-pass, then the x5 and the gain
+  applied together through a soft-clip limiter (rational curve, so loud peaks stay distinct; knee at 70% of full scale), so peaks are rounded instead of
+  flattened. At `0` the stock hard-clipping step runs unchanged. No extra whole-clip buffer is added.
 - Every reply logs `[tts] engine=... reason=...`. `wirepod_get_stt` returns a `tts` section (service, voice,
   key configured, last engine, counters, last error; never the key), read from `/data/vectormcp/tts-status.json`.
 - Only the whisper build carries the patch (the stock vosk binary is not rebuilt), so with

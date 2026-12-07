@@ -4,6 +4,9 @@ package wirepod_ttr
 //
 //   AW_TTS_SERVICE  vector | openai | auto   (unset: wire-pod's stock behaviour is left untouched)
 //   AW_TTS_VOICE    alloy|onyx|fable|shimmer|nova|echo (default onyx)
+//   AW_TTS_GAIN_DB  loudness boost in dB on top of wire-pod's own x5 volume step, applied inside it (before its hard clip), clamped to
+//                   0..12 (default 6; unset or unparseable = default, 0 = off). A soft-clip limiter keeps
+//                   the boosted peaks from hard-clipping.
 //   OPENAI_KEY      the same key Whisper uses. Knowledge.Key is deliberately NOT used: here it is the
 //                   Agents Platform key, which api.openai.com rejects with 401.
 //
@@ -18,9 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +45,14 @@ const (
 	awTTSMaxInput     = 4096
 	awTTSDefaultURL   = "https://api.openai.com/v1/audio/speech"
 	awTTSDefaultModel = "tts-1"
+
+	awTTSDefaultGainDB = 6.0
+	awTTSMaxGainDB     = 12.0
+	// awTTSKnee is where the limiter starts bending peaks, as a fraction of full scale. Below it the
+	// signal is only scaled; above it a rational curve compresses toward (never reaching) full scale.
+	// Not tanh: at the x5 stock step plus gain a loud peak is 10-60x over the knee, where tanh rounds to
+	// exactly 1.0 in the int16 conversion and flattens distinct peaks into one 32767 plateau.
+	awTTSKnee = 0.7
 )
 
 var awVoices = map[string]bool{"alloy": true, "onyx": true, "fable": true, "shimmer": true, "nova": true, "echo": true}
@@ -69,6 +82,70 @@ func awTTSVoice() string {
 		return v
 	}
 	return "onyx"
+}
+
+// awTTSGainDB is the configured boost in dB, clamped to 0..12. Unset, unparseable or non-finite
+// values give the default.
+func awTTSGainDB() float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("AW_TTS_GAIN_DB")), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return awTTSDefaultGainDB
+	}
+	return math.Max(0, math.Min(awTTSMaxGainDB, v))
+}
+
+// awSoftClip scales x (normalised -1..1 before gain) by gain and bends anything past the knee with
+// knee + headroom*u/(1+u), u = (|y|-knee)/headroom. Continuous, monotonic, strictly below full scale, and its
+// tail is 1/u rather than exponential, so distinct loud peaks stay distinct after rounding to int16.
+func awSoftClip(x, gain float64) float64 {
+	y := x * gain
+	a := math.Abs(y)
+	if a <= awTTSKnee {
+		return y
+	}
+	headroom := 1 - awTTSKnee
+	u := (a - awTTSKnee) / headroom
+	return math.Copysign(awTTSKnee+headroom*u/(1+u), y)
+}
+
+// awStockVolume is the factor wire-pod's own resampler applies (increaseVolume(..., 5)).
+const awStockVolume = 5.0
+
+// awApplyVolume returns the little-endian 16-bit PCM in data scaled by factor. With gainDB <= 0 it is
+// wire-pod's own hard-clipping increaseVolume. Otherwise the stock factor and the configured gain are
+// applied together, in one step, through the soft-clip limiter, so peaks are never flattened first and
+// limited afterwards. A trailing odd byte is passed through.
+func awApplyVolume(data []byte, gainDB float64) []byte {
+	if gainDB <= 0 {
+		return increaseVolume(data, awStockVolume)
+	}
+	factor := awStockVolume * math.Pow(10, gainDB/20)
+	out := make([]byte, len(data))
+	copy(out, data)
+	for i := 0; i+1 < len(out); i += 2 {
+		x := float64(int16(uint16(out[i])|uint16(out[i+1])<<8)) / 32768
+		y := int16(math.Round(awSoftClip(x, factor) * 32767))
+		out[i], out[i+1] = byte(uint16(y)), byte(uint16(y)>>8)
+	}
+	return out
+}
+
+// awChunks24kTo16k is wire-pod's downsample24kTo16k with the volume step replaced by awApplyVolume: the same
+// linear downsample and low-pass filter, then 1024-byte chunks (the last one zero-padded).
+func awChunks24kTo16k(input []byte, gainDB float64) [][]byte {
+	vol := awApplyVolume(lowPassFilter(downsample24kTo16kLinear(input), 4000, 16000), gainDB)
+	var chunks [][]byte
+	for len(vol) > 0 {
+		if len(vol) < 1024 {
+			c := make([]byte, 1024)
+			copy(c, vol)
+			chunks = append(chunks, c)
+			break
+		}
+		chunks = append(chunks, vol[:1024])
+		vol = vol[1024:]
+	}
+	return chunks
 }
 
 var awWord = regexp.MustCompile(`[\p{L}']+`)
@@ -396,7 +473,7 @@ const awRetryDelay = 700 * time.Millisecond
 func awSpeakPCM(robot *vector.Vector, speech []byte) error {
 	awSpeakMu.Lock()
 	defer awSpeakMu.Unlock()
-	chunks := downsample24kTo16k(speech)
+	chunks := awChunks24kTo16k(speech, awTTSGainDB())
 	total := 0
 	for _, c := range chunks {
 		total += len(c)
