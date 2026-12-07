@@ -16,6 +16,7 @@ Standard library only, Python 3.8+. Works with the Python that ships on macOS.
     escapepod_announce.py ip                 # print the LAN IPv4 that would be announced
     escapepod_announce.py run                # announce in the foreground (supervised, IP-change aware)
     escapepod_announce.py status             # resolve the name + probe the robot-facing ports, exit 0 when healthy
+    escapepod_announce.py doctor             # read-only host check: name, ports, login service, macOS sleep; prints fixes
     escapepod_announce.py install            # run at login: launchd (macOS) / systemd --user (Linux)
     escapepod_announce.py uninstall
     ... --name escapepod --ip 192.168.1.50 --port 8084 --dry-run
@@ -206,6 +207,91 @@ def cmd_status(args, _system):
     return 0 if report["name_ok"] and report["ports_ok"] else 1
 
 
+def service_status_argv(system):
+    """argv that asks the OS whether the login service is loaded (never changes it)."""
+    if system == "Darwin":
+        return ["launchctl", "print", "gui/%d/%s" % (os.getuid(), LABEL)]
+    if system == "Linux":
+        return ["systemctl", "--user", "is-enabled", UNIT]
+    return None
+
+
+def sleep_status_argv(system):
+    return ["pmset", "-g"] if system == "Darwin" else None
+
+
+def parse_pmset_sleep(text):
+    """Minutes before the Mac sleeps (0 = never) from ``pmset -g`` output, else None."""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "sleep" and parts[1].isdigit():
+            return int(parts[1])
+    return None
+
+
+def run_quiet(argv, timeout=8):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def doctor_checks(args, system, runner=None):
+    """Read-only host checks. Each is {id, ok, level, detail, fix}; fixes are text only."""
+    runner = runner or run_quiet
+    me = Path(__file__).name
+    checks = []
+
+    def add(cid, ok, detail, fix="", level=None):
+        checks.append({"id": cid, "ok": ok, "level": level or ("ok" if ok else "fail"),
+                       "detail": detail, "fix": "" if ok else fix})
+
+    expected = resolve_ip(args.ip)
+    resolved = lookup(args.name)
+    add("name", expected in resolved,
+        "%s.local -> %s (expected %s)" % (args.name, ",".join(resolved) or "no answer", expected),
+        "run '%s install' so the name is announced, and check that this host's firewall "
+        "allows mDNS (UDP 5353)" % me)
+    for port in POD_PORTS:
+        up = probe(expected, port)
+        add("port_%d" % port, up, "%s:%d %s" % (expected, port, "open" if up else "closed"),
+            "start the Escape Pod container and check that port %d is published on the host" % port)
+
+    argv = service_status_argv(system)
+    if argv is None:
+        add("login_service", False, "unsupported OS %r" % system, "see the README for this OS")
+    else:
+        done = runner(argv)
+        loaded = done is not None and done.returncode == 0
+        add("login_service", loaded,
+            "announcer %s at login" % ("starts" if loaded else "is not set to start"),
+            "run '%s install' (keeps the name announced after a reboot)" % me)
+
+    argv = sleep_status_argv(system)
+    if argv:
+        done = runner(argv)
+        minutes = parse_pmset_sleep(done.stdout) if done is not None else None
+        if minutes is None:
+            add("mac_sleep", False, "could not read the sleep setting from pmset",
+                "run 'pmset -g' and confirm 'sleep' is 0", level="warn")
+        else:
+            add("mac_sleep", minutes == 0,
+                "system sleep after %s" % ("never" if minutes == 0 else "%d min" % minutes),
+                "keep the Mac awake so the pod answers the robot: sudo pmset -a sleep 0 "
+                "(printed only, this command never applies it)")
+    return checks
+
+
+def cmd_doctor(args, system):
+    checks = doctor_checks(args, system)
+    ok = all(c["ok"] or c["level"] == "warn" for c in checks)
+    print(json.dumps({"ok": ok, "name": "%s.local" % args.name, "checks": checks}, indent=2))
+    for c in checks:
+        if not c["ok"]:
+            print("fix %s: %s" % (c["id"], c["fix"]), file=sys.stderr)
+    return 0 if ok else 1
+
+
 def cmd_ip(args, _system):
     print(resolve_ip(args.ip))
     return 0
@@ -305,7 +391,7 @@ def cmd_uninstall(args, system):
     return 0
 
 
-COMMANDS = {"run": cmd_run, "status": cmd_status, "ip": cmd_ip,
+COMMANDS = {"run": cmd_run, "status": cmd_status, "ip": cmd_ip, "doctor": cmd_doctor,
             "install": cmd_install, "uninstall": cmd_uninstall}
 
 
