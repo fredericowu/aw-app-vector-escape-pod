@@ -41,6 +41,9 @@ func warn(id, detail, fix string) Check {
 	return Check{ID: id, Level: "warn", Detail: detail, Fix: fix}
 }
 
+// selfCheckBudget bounds the whole GET report; each wire-pod call is further bounded by App.wpTimeout.
+const selfCheckBudget = 15 * time.Second
+
 var keyShape = regexp.MustCompile(`sk-[A-Za-z0-9*_\-]{3,}`)
 
 // scrub keeps secrets out of anything echoed from upstream text: the configured keys and anything key-shaped.
@@ -66,12 +69,30 @@ func localAddrs() map[string]bool {
 	return out
 }
 
+// tcpOpenCtx is tcpOpen bounded by the caller's deadline too.
+func tcpOpenCtx(ctx context.Context, addr string) bool {
+	d := net.Dialer{Timeout: 800 * time.Millisecond}
+	c, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// wpGet asks wire-pod with its own short deadline, so one stalled call cannot eat the whole report's budget.
+func (a *App) wpGet(ctx context.Context, path string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, a.wpTimeout)
+	defer cancel()
+	return a.wp(ctx, http.MethodGet, path, nil, nil)
+}
+
 func (a *App) selfChecks(ctx context.Context) []Check {
 	var cs []Check
 	add := func(c ...Check) { cs = append(cs, c...) }
 
 	// 1. first-run setup done (the wizard's language + Escape Pod mode).
-	cfgBody, cfgErr := a.wp(ctx, http.MethodGet, "/api/get_config", nil, nil)
+	cfgBody, cfgErr := a.wpGet(ctx, "/api/get_config")
 	switch {
 	case cfgErr != nil:
 		add(bad("setup_complete", "wire-pod is not answering its web API: "+scrub(cfgErr.Error()),
@@ -95,7 +116,7 @@ func (a *App) selfChecks(ctx context.Context) []Check {
 	// 2. robot-facing listeners.
 	for _, p := range a.listeners {
 		id := "listener_" + p
-		if tcpOpen("127.0.0.1:" + p) {
+		if tcpOpenCtx(ctx, "127.0.0.1:"+p) {
 			add(pass(id, "port "+p+" is listening"))
 		} else {
 			add(bad(id, "nothing is listening on port "+p,
@@ -104,8 +125,23 @@ func (a *App) selfChecks(ctx context.Context) []Check {
 	}
 
 	// 3. speech to text.
-	svc := strings.ToLower(firstNonEmpty(os.Getenv("WIREPOD_STT_SERVICE"), "vosk"))
+	// The sidecar starts before the entrypoint's select_stt may fall back to vosk (no key, no whisper
+	// binary), so the configured service is only a hint: ask wire-pod which one it is really running.
+	want := strings.ToLower(firstNonEmpty(os.Getenv("WIREPOD_STT_SERVICE"), "vosk"))
+	svc := want
+	if b, err := a.wpGet(ctx, "/api/get_stt_info"); err == nil {
+		var info struct {
+			Provider string `json:"provider"`
+		}
+		if json.Unmarshal(b, &info) == nil && info.Provider != "" {
+			svc = strings.ToLower(info.Provider)
+		}
+	}
 	openaiKey := os.Getenv("OPENAI_KEY") != ""
+	if want == "whisper" && svc != "whisper" {
+		add(bad("stt_service", "stt_service is whisper but wire-pod is running "+svc+" (no OpenAI key, or the whisper build is missing)",
+			"set openai_api_key in the app config and restart; check the app logs for \"falling back to vosk\""))
+	}
 	switch svc {
 	case "whisper":
 		if openaiKey {
@@ -126,8 +162,10 @@ func (a *App) selfChecks(ctx context.Context) []Check {
 			}
 		}
 	default:
-		add(warn("stt_service", "the pod is on vosk (local, one language); the supported fresh install uses whisper",
-			"choose stt_service=whisper and set openai_api_key in the app config (see docs/fresh-install.md)"))
+		if want != "whisper" {
+			add(warn("stt_service", "the pod is on vosk (local, one language); the supported fresh install uses whisper",
+				"choose stt_service=whisper and set openai_api_key in the app config (see docs/fresh-install.md)"))
+		}
 		lang := firstNonEmpty(os.Getenv("WIREPOD_STT_LANGUAGE"), "en-US")
 		dir := firstNonEmpty(os.Getenv("AW_SETUP_MODEL_DIR"), "/opt/wire-pod/vosk/models")
 		if _, err := os.Stat(filepath.Join(dir, lang, "model", "am")); err != nil {
@@ -173,7 +211,7 @@ func (a *App) selfChecks(ctx context.Context) []Check {
 			"create a workspace API key for the vector agent and set it as agent_api_key in the app config"))
 	default:
 		add(pass("agent_key", "agent_api_key is set"))
-		kb, err := a.wp(ctx, http.MethodGet, "/api/get_kg_api", nil, nil)
+		kb, err := a.wpGet(ctx, "/api/get_kg_api")
 		var kg struct {
 			Enable   bool   `json:"enable"`
 			Endpoint string `json:"endpoint"`
@@ -204,7 +242,7 @@ func (a *App) selfChecks(ctx context.Context) []Check {
 				"set robot_ip in the app config to the robot's LAN address"))
 		}
 		addr := net.JoinHostPort(r.IP, a.RobotPort)
-		if tcpOpen(addr) {
+		if tcpOpenCtx(ctx, addr) {
 			add(pass("robot_reachable", "robot "+r.Esn+" answers on "+addr))
 		} else {
 			add(bad("robot_reachable", "robot "+r.Esn+" does not answer on "+addr,
@@ -222,7 +260,15 @@ func (a *App) selfCheckJSON(ctx context.Context) map[string]any {
 			ok = false
 		}
 	}
-	return map[string]any{"ok": ok, "checks": cs}
+	// "pending" is the list the workspace doctor prints for a failing self-check, so the failing checks and
+	// their recovery steps reach the operator without a core change.
+	pending := []string{}
+	for _, c := range cs {
+		if c.Level == "fail" {
+			pending = append(pending, c.ID+": "+c.Fix)
+		}
+	}
+	return map[string]any{"ok": ok, "pending": pending, "checks": cs}
 }
 
 // liveProbe asks the agent endpoint two questions as one throwaway user: the first plants a random word,
@@ -286,7 +332,11 @@ func (a *App) liveProbe(ctx context.Context) Check {
 
 func (a *App) serveSelfCheck(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	timeout := 120 * time.Second
+	if r.URL.Path == "/selfcheck" {
+		timeout = selfCheckBudget // the workspace doctor gives up after 20s; answer before that
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	switch r.URL.Path {
 	case "/selfcheck":

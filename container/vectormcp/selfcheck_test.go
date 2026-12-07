@@ -11,12 +11,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type scEnv struct {
 	app    *App
 	cfg    string // /api/get_config body
 	kg     string // /api/get_kg_api body
+	stt    string // /api/get_stt_info body
+	stall  time.Duration
 	data   string
 	robot  net.Listener
 	listen []net.Listener
@@ -40,10 +43,19 @@ const (
 // newSC builds an App against a fake wire-pod. Every key is a distinctive string so a leak is greppable.
 func newSC(t *testing.T) *scEnv {
 	t.Helper()
-	e := &scEnv{cfg: cfgDone, data: t.TempDir()}
+	e := &scEnv{cfg: cfgDone, data: t.TempDir(), stt: `{"provider":"whisper","language":"en-US"}`}
 	e.kg = `{"enable":true,"provider":"custom","endpoint":"https://agents.test/v1","model":"agent/vector","key":"***"}`
 	wp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e.stall > 0 {
+			select {
+			case <-time.After(e.stall):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		switch r.URL.Path {
+		case "/api/get_stt_info":
+			w.Write([]byte(e.stt))
 		case "/api/get_config":
 			w.Write([]byte(e.cfg))
 		case "/api/get_kg_api":
@@ -190,6 +202,7 @@ func TestSelfCheckVoskIsFlaggedAndMissingModelFails(t *testing.T) {
 	e := newSC(t)
 	t.Setenv("WIREPOD_STT_SERVICE", "vosk")
 	t.Setenv("WIREPOD_STT_LANGUAGE", "en-US")
+	e.stt = `{"provider":"vosk"}`
 	e.app = e.rebuild(t)
 	r, _ := e.get(t)
 	if c := r.by("stt_service"); len(c) != 1 || c[0].Level != "warn" || c[0].OK {
@@ -355,5 +368,49 @@ func TestLiveProbeFailsWhenTheAgentDoesNotResume(t *testing.T) {
 	c := e.app.liveProbe(context.Background())
 	if c.OK || !strings.Contains(c.Fix, "resume_by_user") {
 		t.Fatalf("%+v", c)
+	}
+}
+
+func TestSelfCheckReportsTheSpeechBackendWirePodActuallyRuns(t *testing.T) {
+	e := newSC(t)                                    // env says whisper with a key
+	e.stt = `{"provider":"vosk","language":"en-US"}` // entrypoint fell back: whisper binary missing
+	r, _ := e.get(t)
+	c := r.by("stt_service")
+	if len(c) != 1 || c[0].Level != "fail" || !strings.Contains(c[0].Detail, "vosk") {
+		t.Fatalf("a pod that fell back to vosk must not be reported as whisper-ready: %+v", c)
+	}
+	if len(r.by("stt_model")) != 1 {
+		t.Fatalf("the vosk model must be checked for the backend actually running: %+v", r.Checks)
+	}
+}
+
+func TestSelfCheckStalledWirePodStillYieldsAStructuredReport(t *testing.T) {
+	e := newSC(t)
+	e.stall = time.Minute
+	e.app.wpTimeout = 150 * time.Millisecond
+	start := time.Now()
+	r, _ := e.get(t)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("report took %s", d)
+	}
+	if c := r.by("setup_complete"); len(c) != 1 || c[0].Level != "fail" || c[0].Fix == "" {
+		t.Fatalf("setup failure and its fix must survive a stalled wire-pod: %+v", r.Checks)
+	}
+	if len(r.by("robot_reachable")) != 1 {
+		t.Fatalf("checks after the stalled call must still run: %+v", r.Checks)
+	}
+}
+
+func TestSelfCheckPendingListsFailuresWithTheirFix(t *testing.T) {
+	e := newSC(t)
+	e.cfg = cfgNew
+	rec := httptest.NewRecorder()
+	e.app.ServeHTTP(rec, httptest.NewRequest("GET", "/selfcheck", nil))
+	var v struct {
+		Pending []string `json:"pending"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &v)
+	if len(v.Pending) != 1 || !strings.HasPrefix(v.Pending[0], "setup_complete: ") || !strings.Contains(v.Pending[0], "first-run setup") {
+		t.Fatalf("pending=%v", v.Pending)
 	}
 }
