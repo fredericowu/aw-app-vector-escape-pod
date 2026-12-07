@@ -1,0 +1,12 @@
+diff --git a/pkg/wirepod/ttr/matchIntentSend.go b/pkg/wirepod/ttr/matchIntentSend.go
+--- a/pkg/wirepod/ttr/matchIntentSend.go
++++ b/pkg/wirepod/ttr/matchIntentSend.go
+@@ -294,7 +294,7 @@
+ 			matched = 0
+ 			for _, b := range intents {
+ 				for _, c := range b.Keyphrases {
+-					if strings.Contains(voiceText, strings.ToLower(c)) && !b.RequireExactMatch {
++					if awContainsPhrase(voiceText, strings.ToLower(c)) && !b.RequireExactMatch {
+ 						logger.Println("Bot " + botSerial + " Partial match for intent " + b.Name + " (" + strings.ToLower(c) + ")")
+ 						if isOpus {
+ 							ParamChecker(req, b.Name, voiceText, botSerial)

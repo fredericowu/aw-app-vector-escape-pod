@@ -161,6 +161,8 @@ def test_whisper_stt_config_is_wired_and_the_key_is_secret():
     assert env["AW_WHISPER_LANGUAGE_MODE"] == "${config.whisper_language_mode}"
     assert props["whisper_language_mode"]["default"] == "auto"
     assert env["AW_KG_INTENTGRAPH"] == "${config.kg_intentgraph}"
+    assert props["kg_save_chat"]["default"] == "true"
+    assert env["AW_KG_SAVE_CHAT"] == "${config.kg_save_chat}"
 
 
 def test_tts_settings_are_wired_and_default_to_auto_onyx():
@@ -204,3 +206,10 @@ def test_skill_documents_the_federation_runbook_and_the_photo_recipe():
     skill = (ROOT / "skills" / "aw-vector-escape-pod" / "SKILL.md").read_text()
     for needle in ("vector-remote", "external-upstreams", "[[ATTACH:", "image"):
         assert needle in skill, needle
+
+
+def test_default_vosk_binary_is_built_from_the_patched_source():
+    d = (ROOT / "container" / "Dockerfile").read_text()
+    assert "patches/intent-match.patch" in d and "./cmd/vosk" in d
+    assert "COPY --from=whisper /chipper-vosk /opt/aw/chipper-vosk" in d
+    assert "cp /opt/wire-pod/chipper/chipper /opt/aw/chipper-vosk" not in d

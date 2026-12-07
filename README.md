@@ -187,6 +187,7 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | `tts_voice` | `onyx` | OpenAI voice: `onyx`, `alloy`, `nova`, `fable`, `shimmer`, `echo` |
 | `tts_gain_db` | `6` | loudness boost in dB for OpenAI spoken replies, clamped to `0`..`12` (`0` = wire-pod's stock loudness; empty or invalid = `6`). Applied inside wire-pod's volume step, through a soft-clip limiter |
 | `kg_intentgraph` | `true` | wire-pod `intentgraph` when `agent_answers` is on; re-applied on every start |
+| `kg_save_chat` | `true` | wire-pod `save_chat` when `agent_answers` is on: the last 8 exchanges per robot go with each prompt so a conversation keeps its context (memory only, no expiry, cleared by a pod restart or `wirepod_clear_chats`); re-applied on every start |
 | `disable_mdns` | `true` | `false` only for a host-networked Linux container |
 | `timezone` | `UTC` | pod timezone |
 | `robot_ip` | empty | your Vector's real LAN IPv4; set it when the pod runs behind a VM or bridge (see below) |

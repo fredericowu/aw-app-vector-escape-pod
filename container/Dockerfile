@@ -35,13 +35,15 @@ FROM golang:1.25 AS whisper
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends libopus-dev pkg-config && rm -rf /var/lib/apt/lists/*
 COPY --from=wirepod /opt/wire-pod/chipper/ /src/
-COPY patches/whisper-stt.patch patches/tts-service.patch patches/ttr-accents.patch /tmp/
+COPY patches/whisper-stt.patch patches/tts-service.patch patches/ttr-accents.patch patches/intent-match.patch /tmp/
 COPY patches/whisper_aw_test.go patches/whisper_vad.go patches/whisper_vad_test.go /src/pkg/wirepod/stt/whisper/
 # aw_tts.go is new code in wire-pod's ttr package; tts-service.patch hooks it into DoSayText.
-COPY patches/aw_tts.go patches/aw_tts_test.go patches/kgsim_aw_test.go /src/pkg/wirepod/ttr/
-RUN git apply /tmp/whisper-stt.patch /tmp/tts-service.patch /tmp/ttr-accents.patch \
+COPY patches/aw_tts.go patches/aw_tts_test.go patches/kgsim_aw_test.go patches/aw_intent.go patches/aw_intent_test.go /src/pkg/wirepod/ttr/
+RUN git apply /tmp/whisper-stt.patch /tmp/tts-service.patch /tmp/ttr-accents.patch /tmp/intent-match.patch \
     && CGO_ENABLED=1 go test -tags nolibopusfile ./pkg/wirepod/stt/whisper/ ./pkg/wirepod/ttr/ \
-    && CGO_ENABLED=1 go build -tags nolibopusfile -trimpath -ldflags="-s -w" -o /chipper-whisper ./cmd/experimental/whisper
+    && CGO_ENABLED=1 go build -tags nolibopusfile -trimpath -ldflags="-s -w" -o /chipper-whisper ./cmd/experimental/whisper \
+    && CGO_ENABLED=1 CGO_CFLAGS=-I/opt/vosk/libvosk CGO_LDFLAGS="-L/opt/vosk/libvosk -lvosk -ldl -lpthread" \
+       go build -tags nolibopusfile -trimpath -ldflags="-s -w" -o /chipper-vosk ./cmd/vosk
 
 FROM wirepod
 
@@ -58,9 +60,9 @@ ADD --checksum=sha256:1214e5658f109a08de88898b7f982eff093e9451baceb2803826588120
 
 COPY --from=robotproxy /robotproxy /opt/aw/robotproxy
 COPY --from=vectormcp /vectormcp /opt/aw/vectormcp
-# Keep the stock (vosk) binary aside; the entrypoint links whichever the configured STT service needs
-# over /opt/wire-pod/chipper/chipper before the pod starts.
-RUN cp /opt/wire-pod/chipper/chipper /opt/aw/chipper-vosk
+# Keep the vosk binary aside (rebuilt from the patched source, not the stock one); the entrypoint links
+# whichever the configured STT service needs over /opt/wire-pod/chipper/chipper before the pod starts.
+COPY --from=whisper /chipper-vosk /opt/aw/chipper-vosk
 COPY --from=whisper /chipper-whisper /opt/aw/chipper-whisper
 COPY aw-entrypoint.sh aw-kg-apply.sh /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/aw-entrypoint.sh /usr/local/bin/aw-kg-apply.sh

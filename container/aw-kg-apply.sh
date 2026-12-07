@@ -16,6 +16,9 @@
 # the pod's own settings are never touched. A Knowledge Graph the user enabled
 # against a different endpoint is not overridden. The key is never logged.
 # AW_KG_INTENTGRAPH (default true) sets wire-pod's intentgraph flag on every apply.
+# AW_KG_SAVE_CHAT (default true) sets wire-pod's save_chat: per robot, the last 8 exchanges
+# are sent with each prompt so a conversation keeps its context. In memory only, no expiry,
+# reset by a pod restart or wirepod_clear_chats.
 set -uo pipefail
 
 BASE="${AW_KG_BASE:-http://127.0.0.1:8080}"
@@ -27,6 +30,8 @@ KEY="${AW_KG_API_KEY:-}"
 WAIT="${AW_KG_WAIT:-180}"
 INTENTGRAPH="${AW_KG_INTENTGRAPH:-true}"
 case "${INTENTGRAPH}" in true | false) ;; *) INTENTGRAPH=true ;; esac
+SAVE_CHAT="${AW_KG_SAVE_CHAT:-true}"
+case "${SAVE_CHAT}" in true | false) ;; *) SAVE_CHAT=true ;; esac
 
 if [ "${AW_KG_ENABLE:-}" = "true" ] && [ -z "${KEY}" ]; then
     echo "aw-kg-apply: AW_KG_ENABLE=true but agent_api_key is empty; skipping" >&2
@@ -63,8 +68,8 @@ if [ "${WANT}" = 1 ]; then
         echo "aw-kg-apply: Knowledge Graph already enabled by the user; not overriding" >&2
         exit 0
     fi
-    body=$(printf '{"enable":true,"provider":"custom","key":"%s","endpoint":"%s","model":"%s","robotName":"%s","commands_enable":false,"intentgraph":%s,"save_chat":false}' \
-        "$(jstr "${KEY}")" "$(jstr "${ENDPOINT}")" "$(jstr "${MODEL}")" "$(jstr "${NAME}")" "${INTENTGRAPH}")
+    body=$(printf '{"enable":true,"provider":"custom","key":"%s","endpoint":"%s","model":"%s","robotName":"%s","commands_enable":false,"intentgraph":%s,"save_chat":%s}' \
+        "$(jstr "${KEY}")" "$(jstr "${ENDPOINT}")" "$(jstr "${MODEL}")" "$(jstr "${NAME}")" "${INTENTGRAPH}" "${SAVE_CHAT}")
     if post "${body}"; then
         mkdir -p "$(dirname "${MARKER}")" && : >"${MARKER}"
         echo "aw-kg-apply: Knowledge Graph -> ${ENDPOINT} model ${MODEL}"
