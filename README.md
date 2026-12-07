@@ -192,6 +192,19 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | `timezone` | `UTC` | pod timezone |
 | `robot_ip` | empty | your Vector's real LAN IPv4; set it when the pod runs behind a VM or bridge (see below) |
 
+## Per-robot agent session (`user` field)
+
+When the knowledge provider is `custom` (the workspace Agents Platform), every
+knowledge-graph request carries the OpenAI `user` field set to `vector-<ESN>`
+(patch `container/patches/kg-user.patch`). The agent can then keep one resumable
+CLI session per robot, so the server remembers the conversation and wire-pod no
+longer replays its own remembered chat (`kg_save_chat` is bypassed for `custom`;
+other providers are unchanged).
+
+The agent must opt in: set `params.resume_by_user=true` on the vector agent
+(AP-MT PR #272 adds that parameter). Without it the field is ignored and each
+request starts a fresh session. This app does not set the agent parameter.
+
 ## The robot shows up as the pod's own address (macOS, rootless podman)
 
 Behind a VM or bridge every inbound connection reaches the pod with the **pod's own address** as its
