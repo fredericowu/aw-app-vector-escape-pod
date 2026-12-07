@@ -335,6 +335,13 @@ func TestListBehaviorsReportsAnimationAvailability(t *testing.T) {
 	if !strings.Contains(compact(r.Content[0].Text), `"availability":"unavailable"`) {
 		t.Fatalf("no matching asset must be unavailable: %+v", r)
 	}
+	// the cache is stale (robot now has a flip): the note says to refresh and do_behavior still plays it
+	if !strings.Contains(compact(r.Content[0].Text), "refresh") {
+		t.Fatalf("unavailable must point at a refresh: %+v", r)
+	}
+	if d := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true}); d.IsError || !e.robot.has("anim:anim_trick_backflip_01") {
+		t.Fatalf("do_behavior must refresh a stale cache and play: %+v", d)
+	}
 	// non-animation entries carry no availability
 	r = e.call(t, "list_behaviors", map[string]any{"category": "game"})
 	if strings.Contains(compact(r.Content[0].Text), "availability") {
@@ -343,3 +350,11 @@ func TestListBehaviorsReportsAnimationAvailability(t *testing.T) {
 }
 
 func compact(s string) string { return strings.Join(strings.Fields(s), "") }
+
+func TestListBehaviorsSurfacesRobotSelectionError(t *testing.T) {
+	e := newEnv(t, true)
+	r := e.call(t, "list_behaviors", map[string]any{"filter": "backflip", "serial": "nope"})
+	if r.IsError || !strings.Contains(r.Content[0].Text, "not paired") {
+		t.Fatalf("selection error must be surfaced, catalog kept: %+v", r)
+	}
+}
