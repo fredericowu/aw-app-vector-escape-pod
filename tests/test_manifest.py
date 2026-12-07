@@ -178,7 +178,7 @@ def test_dockerfile_applies_the_tts_patch_and_runs_its_tests():
     df = (ROOT / "container" / "Dockerfile").read_text()
     assert "tts-service.patch" in df and "aw_tts.go" in df and "./pkg/wirepod/ttr/" in df
     patch = (ROOT / "container" / "patches" / "tts-service.patch").read_text()
-    assert "awOpenAISpeech" in patch and "awTTSDone" in patch
+    assert "awOpenAISpeech" in patch and "awTTSFallback" in patch
 
 
 def test_vector_remote_profile_is_a_narrow_robot_belt_and_voice_profile_can_set_location_and_take_photos():
