@@ -157,7 +157,10 @@
           "group_slug": "vector-group",
           "icon": "bot",
           "disable_harness_tools": true,
-          "agent_config_slug": "agent-config-vector"
+          "agent_config_slug": "agent-config-vector",
+          "params": {
+            "resume_by_user": true
+          }
         },
         {
           "slug": "vector-sonnet",
@@ -422,9 +425,9 @@
           "vosk",
           "whisper"
         ],
-        "default": "vosk",
+        "default": "whisper",
         "title": "Speech recognition",
-        "description": "'vosk' recognises speech locally (one language at a time, set in 'Speech language'). 'whisper' sends the robot's audio to OpenAI's Whisper API, so English and Portuguese both work, and needs an OpenAI API key below. With 'whisper' and no key the pod logs an error and falls back to vosk. Applied on every start, also on a pod that is already set up. Changing it recreates the container."
+        "description": "'whisper' (default) sends the robot's audio to OpenAI's Whisper API, so English and Portuguese both work, and needs an OpenAI API key below. 'vosk' recognises speech locally (one language at a time, set in 'Speech language'). With 'whisper' and no key the pod logs an error and falls back to vosk. Applied on every start, also on a pod that is already set up. Changing it recreates the container."
       },
       "openai_api_key": {
         "type": "string",
@@ -508,9 +511,9 @@
           "true",
           "false"
         ],
-        "default": "false",
+        "default": "true",
         "title": "Answer with workspace agent",
-        "description": "When 'true' and an API key is set, wire-pod's Knowledge Graph is pointed at the Agents Platform /v1 endpoint so Vector answers general questions through the workspace agent. Weather and the robot's built-in commands are handled by wire-pod first and keep working. 'false' leaves wire-pod's own Knowledge Graph settings untouched. Changing it recreates the container."
+        "description": "When 'true' (default) and an API key is set, wire-pod's Knowledge Graph is pointed at the Agents Platform /v1 endpoint so Vector answers general questions through the workspace agent. Weather and the robot's built-in commands are handled by wire-pod first and keep working. 'false' leaves wire-pod's own Knowledge Graph settings untouched. With no API key this does nothing. Changing it recreates the container."
       },
       "agent_endpoint": {
         "type": "string",
@@ -521,6 +524,7 @@
       "agent_api_key": {
         "type": "string",
         "default": "",
+        "x-secret": true,
         "title": "Agents Platform API key",
         "description": "Workspace-bound ApiKey for the 'vector' agent (POST /api/api-keys with workspace set; an unbound key returns an opaque 500). Kept in app config, never printed."
       },
@@ -572,6 +576,18 @@
         "version": ">=0.1.0",
         "required": false,
         "reason": "The vector-sonnet agent has no workspace filesystem and loads its aw-vector skill through the kb app's load_skill tool, exposed by the 'vector' gateway profile. Without kb that agent cannot start; the robot tools and the voice agent still work."
+      },
+      {
+        "id": "weather",
+        "version": ">=0.1.0",
+        "required": false,
+        "reason": "The 'vector-voice' gateway profile names the weather upstream, so the voice agent can answer weather questions. Without it those questions get no live data; everything else works."
+      },
+      {
+        "id": "agents-platform-runners",
+        "version": ">=0.1.0",
+        "required": false,
+        "reason": "Hosts the runner that executes the 'vector' voice agent (model claude-runner-sonnet, needs a logged-in Claude CLI) and the agent row the Knowledge Graph endpoint calls. Without it the pod still pairs and the robot tools work, but Vector cannot answer general questions."
       }
     ]
   },

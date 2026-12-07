@@ -179,13 +179,16 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | Setting | Default | Meaning |
 |---|---|---|
 | `stt_language` | `en-US` | wire-pod `STT_LANGUAGE`, used on first setup and by vosk. Once set up, change it with `wirepod_set_stt` or the web UI |
-| `stt_service` | `vosk` | `vosk` (local, one language) or `whisper` (OpenAI Whisper API: English and Portuguese both work). Applied on every start, also on an already set-up pod |
+| `stt_service` | `whisper` | `whisper` (OpenAI Whisper API: English and Portuguese both work; needs `openai_api_key`, without one the pod falls back to vosk) or `vosk` (local, one language). Applied on every start, also on an already set-up pod |
 | `whisper_language_mode` | `auto` | `auto`: OpenAI detects each utterance's language (English and Portuguese both work); `pinned`: declare the pod's saved language. The saved language still selects wire-pod's intent set |
 | `stt_end_silence_ms` | `800` | `whisper` only: silence (100 to 5000 ms) before the utterance counts as finished. wire-pod's built-in 230 ms cut long sentences at the first pause |
 | `openai_api_key` | empty | secret; needed for `whisper`. Audio is sent to OpenAI. Empty key: the pod logs an error and falls back to vosk |
 | `tts_service` | `auto` | how replies are spoken: `vector` (robot voice, English only), `openai` (OpenAI TTS always) or `auto` (OpenAI for every language, English included; the robot voice only if the OpenAI call fails). Needs `stt_service=whisper` |
 | `tts_voice` | `onyx` | OpenAI voice: `onyx`, `alloy`, `nova`, `fable`, `shimmer`, `echo` |
 | `tts_gain_db` | `6` | loudness boost in dB for OpenAI spoken replies, clamped to `0`..`12` (`0` = wire-pod's stock loudness; empty or invalid = `6`). Applied inside wire-pod's volume step, through a soft-clip limiter |
+| `agent_answers` | `true` | point wire-pod's Knowledge Graph at the Agents Platform `/v1` endpoint so the workspace agent answers. Inert without `agent_api_key` (the apply step logs a skip) |
+| `agent_api_key` | empty | secret (masked in Settings); workspace-bound ApiKey for the `vector` agent. Never printed |
+| `agent_endpoint` / `agent_model` | `https://agents-platform.aw.tekflox.com/v1` / `agent/vector` | where the Knowledge Graph calls and which agent answers |
 | `kg_intentgraph` | `true` | wire-pod `intentgraph` when `agent_answers` is on; re-applied on every start |
 | `kg_save_chat` | `true` | wire-pod `save_chat` when `agent_answers` is on: the last 8 exchanges per robot go with each prompt so a conversation keeps its context (memory only, no expiry, cleared by a pod restart or `wirepod_clear_chats`); re-applied on every start |
 | `disable_mdns` | `true` | `false` only for a host-networked Linux container |
@@ -203,9 +206,13 @@ that cannot resume still has context. With `kg_save_chat` off no `user` is sent
 and the robot has no memory. `wirepod_clear_chats` clears only wire-pod's local
 history, not the server-side session. Other providers are unchanged.
 
-The agent must opt in: set `params.resume_by_user=true` on the vector agent
-(AP-MT PR #272 adds that parameter). Without it the field is ignored and each
-request starts a fresh session. This app does not set the agent parameter.
+The agent must opt in with `params.resume_by_user=true` (AP-MT PR #272 adds
+that parameter). This app's manifest sets it on the `vector` agent, so a fresh
+workspace gets it when the agent is seeded. Core reconcile fills a newly declared
+field only when the live value is empty: an agent whose `params` were already set
+by hand is left alone (set `resume_by_user` there yourself), and once any other
+param is added by hand the app can no longer change `resume_by_user`. Without the
+param the `user` field is ignored and each request starts a fresh session.
 
 ## The robot shows up as the pod's own address (macOS, rootless podman)
 
