@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "vector-escape-pod",
   "name": "Vector Escape Pod",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Keep your Anki/DDL Vector robot alive and talking, with no cloud and no Raspberry Pi. Runs the open-source Escape Pod (wire-pod) in your workspace, lets you pair and activate a Vector straight from the browser over Bluetooth, and ships a small helper that announces escapepod.local on your network so the robot can find it.",
   "icon": "bot",
   "tier": "container",
