@@ -53,6 +53,8 @@ type fakeRobot struct {
 	failList      int    // ListAnimations fails this many times with DeadlineExceeded first
 	failState     int    // EventStream fails this many times with DeadlineExceeded first
 	listCalls     int
+	stateCalls    int
+	onList        func() // called when a ListAnimations failure is injected
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -129,6 +131,7 @@ func (f *fakeRobot) statusBits() uint32 {
 }
 func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalInterface_EventStreamServer) error {
 	f.mu.Lock()
+	f.stateCalls++
 	fail := f.failState > 0
 	if fail {
 		f.failState--

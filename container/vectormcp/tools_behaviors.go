@@ -238,7 +238,9 @@ func behaviorTools() []Tool {
 							return nil, fmt.Errorf("%s: %v", b.Name, err)
 						}
 						an, ok := resolveAnim(names, b.Anim)
+						live := !cached
 						if !ok && cached {
+							live = true
 							// the cached list may predate a firmware update: refresh once before giving up
 							if fresh, _, ferr := a.animations(ctx, c, true); ferr == nil {
 								an, ok = resolveAnim(fresh, b.Anim)
@@ -246,6 +248,12 @@ func behaviorTools() []Tool {
 						}
 						if !ok {
 							return nil, fmt.Errorf("%s: this robot has no animation matching %v; try list_animations with a filter", b.Name, b.Anim)
+						}
+						if live && b.Risk != riskSafe {
+							// the lookup spent seconds on the robot: re-check he was not picked up meanwhile
+							if err := safetyGate(ctx, c, b); err != nil {
+								return nil, err
+							}
 						}
 						pr, err := c.PlayAnimation(ctx, &vectorpb.PlayAnimationRequest{Animation: &vectorpb.Animation{Name: an}, Loops: 1})
 						if err != nil {

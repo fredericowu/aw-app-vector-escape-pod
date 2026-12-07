@@ -23,6 +23,9 @@ func (f *fakeRobot) ListAnimations(context.Context, *vectorpb.ListAnimationsRequ
 	}
 	f.mu.Unlock()
 	if fail {
+		if f.onList != nil {
+			f.onList()
+		}
 		return nil, status.Error(codes.DeadlineExceeded, "ListAnimations request timed out")
 	}
 	return &vectorpb.ListAnimationsResponse{AnimationNames: []*vectorpb.Animation{{Name: "anim_hello"}, {Name: "anim_sneeze_01"}, {Name: "anim_trick_backflip_02"}, {Name: "anim_trick_backflip_01"}, {Name: "anim_eyepose_sad"}}}, nil
@@ -241,5 +244,70 @@ func TestDanceRetriesRobotState(t *testing.T) {
 	r = e.call(t, "do_behavior", map[string]any{"name": "dance", "confirm": true})
 	if !r.IsError || !strings.Contains(r.Content[0].Text, "after 3 tries") || contains(e.wp.paths(), "/api-sdk/cloud_intent") {
 		t.Fatalf("with no robot_state the gate stays closed and nothing is sent: %+v", r)
+	}
+}
+
+func TestColdCacheTrickRechecksSafetyBeforePlaying(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.mu.Lock()
+	e.robot.stateCalls = 0
+	e.robot.mu.Unlock()
+	if r := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true}); r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	e.robot.mu.Lock()
+	n := e.robot.stateCalls
+	e.robot.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("cold cache must gate before and after the live lookup, got %d robot_state reads", n)
+	}
+	e.robot.mu.Lock()
+	e.robot.stateCalls = 0
+	e.robot.mu.Unlock()
+	e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	e.robot.mu.Lock()
+	n = e.robot.stateCalls
+	e.robot.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("warm cache needs a single gate, got %d", n)
+	}
+}
+
+func TestListAnimationsRefreshBypassesCache(t *testing.T) {
+	e := newEnv(t, true)
+	e.call(t, "list_animations", nil)
+	e.call(t, "list_animations", map[string]any{"refresh": true})
+	if e.robot.listCalls != 2 {
+		t.Fatalf("refresh must re-read from the robot, got %d list calls", e.robot.listCalls)
+	}
+}
+
+func TestRefreshSurfacesLiveFailure(t *testing.T) {
+	e := newEnv(t, true)
+	e.call(t, "list_animations", nil) // fill cache
+	e.robot.failList = 99
+	r := e.call(t, "list_animations", map[string]any{"refresh": true})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "animation list") {
+		t.Fatalf("explicit refresh must surface the live failure: %+v", r)
+	}
+	if r = e.call(t, "list_animations", nil); r.IsError {
+		t.Fatalf("a plain read still serves the cache: %+v", r)
+	}
+}
+
+func TestFailedLiveLookupFallingBackToCacheStillRechecksSafety(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.failList = 99
+	// the background warmer fills the cache while the foreground lookup is retrying
+	e.robot.onList = func() { e.app.storeAnimations("00e00000", []string{"anim_trick_backflip_01"}) }
+	e.robot.mu.Lock()
+	e.robot.stateCalls = 0
+	e.robot.mu.Unlock()
+	r := e.call(t, "do_behavior", map[string]any{"name": "backflip", "confirm": true})
+	e.robot.mu.Lock()
+	n := e.robot.stateCalls
+	e.robot.mu.Unlock()
+	if r.IsError || n != 2 {
+		t.Fatalf("a live lookup that fell back to the cache must re-gate before playing: %+v gates=%d", r, n)
 	}
 }

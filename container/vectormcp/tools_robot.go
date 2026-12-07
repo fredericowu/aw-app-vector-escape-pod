@@ -295,10 +295,10 @@ func speechTools() []Tool {
 				return jsonResult(map[string]any{"count": len(out), "voices": out}), nil
 			}},
 		{"list_animations", "List the animation names the robot knows (hundreds). Use filter to narrow. Example: {\"filter\":\"happy\"}.",
-			schema(true, nil, map[string]any{"filter": str("Case-insensitive substring filter")}),
+			schema(true, nil, map[string]any{"filter": str("Case-insensitive substring filter"), "refresh": boolean("Re-read the list from the robot instead of the cache (use after a firmware update)")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withConn(ctx, args, func(c *Conn) (*Result, error) {
-					all, cached, err := a.animations(ctx, c, false)
+					all, cached, err := a.animations(ctx, c, args.Bool("refresh"))
 					if err != nil {
 						return nil, err
 					}
