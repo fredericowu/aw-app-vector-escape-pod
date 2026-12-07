@@ -174,6 +174,15 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
   (for example on a Raspberry Pi), stop its announcement before switching, or pin the new one with
   `--ip` and check `status`.
 
+## First-run setup (no wizard click)
+
+On a pod that has never been set up the entrypoint runs `container/aw-first-run-setup.sh` next to the
+pod. It makes the two calls the wire-pod wizard page makes (`/api/set_stt_info` with `stt_language`,
+waiting for the speech-model download if vosk needs one, then `/api-chipper/use_ep`), so the robot
+listeners on 443 and 8084 start without opening the web UI. It never touches a pod that is already set
+up, including one an operator put in IP mode. If wire-pod refuses a call, the log says so and the wizard
+at the app window finishes the job.
+
 ## Configuration
 
 | Setting | Default | Meaning |

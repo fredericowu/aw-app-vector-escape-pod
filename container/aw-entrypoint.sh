@@ -160,7 +160,9 @@ launch() {
     watcher=$!
 }
 launch "$@"
-# 5. Answer through the workspace agent (no-op unless AW_KG_ENABLE=true).
+# 5. First-run setup in place of the web wizard (no-op on a pod that is already set up).
+"${AW_FIRST_RUN_SETUP:-/usr/local/bin/aw-first-run-setup.sh}" &
+# 6. Answer through the workspace agent (no-op unless AW_KG_ENABLE=true).
 "${AW_KG_APPLY:-/usr/local/bin/aw-kg-apply.sh}" &
 forward() { kill -"$1" "${child}" 2>/dev/null || true; }
 trap 'stopping=1; forward TERM' TERM
