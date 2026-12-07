@@ -1,30 +1,22 @@
 --- a/pkg/wirepod/ttr/kgsim.go
 +++ b/pkg/wirepod/ttr/kgsim.go
-@@ -132,7 +132,11 @@
- 	smsg.Content = CreatePrompt(smsg.Content, model, isKG)
- 
- 	nChat = append(nChat, smsg)
--	if vars.Config().Knowledge.SaveChat {
-+	// aw patch: per-robot CLI session. On a custom endpoint (the workspace Agents
-+	// Platform) the OpenAI `user` field keys one resumable CLI session per robot, so
-+	// the server remembers the conversation and wire-pod must not replay its own.
-+	awUser := awSessionUser(esn)
-+	if awUser == "" && vars.Config().Knowledge.SaveChat {
- 		rchat := vars.GetRememberedChat(esn)
- 		logger.Println("Using remembered chats, length of " + fmt.Sprint(len(rchat.Chats)) + " messages")
- 		nChat = append(nChat, rchat.Chats...)
-@@ -151,10 +155,19 @@
+@@ -151,10 +151,24 @@
  		PresencePenalty:     0,
  		Messages:            nChat,
  		Stream:              true,
-+		User:                awUser,
++		User:                awSessionUser(esn),
  	}
  	return aireq
  }
  
-+// awSessionUser returns "vector-<ESN>" for the custom provider, "" otherwise.
++// awSessionUser returns "vector-<ESN>" for the custom provider when chat history is
++// enabled, "" otherwise. aw patch: on the workspace Agents Platform the OpenAI `user`
++// field keys one resumable CLI session per robot. wire-pod still replays its own saved
++// history, so a backend that cannot resume keeps context; one that resumes discards the
++// replayed turns. With save_chat off no key is sent, so the robot has no memory.
 +func awSessionUser(esn string) string {
-+	if vars.Config().Knowledge.Provider != "custom" || strings.TrimSpace(esn) == "" {
++	if vars.Config().Knowledge.Provider != "custom" || !vars.Config().Knowledge.SaveChat ||
++		strings.TrimSpace(esn) == "" {
 +		return ""
 +	}
 +	return "vector-" + strings.TrimSpace(esn)
@@ -33,12 +25,3 @@
  func findSentenceEnd(text string) (int, string) {
  	seps := []string{"...", ".'", ".\"", ".", "?", "!"}
  	depth := 0
-@@ -317,7 +330,7 @@
- 				}
- 				newStr := strings.Join(fullRespSlice, " ")
- 				isDone = true
--				if vars.Config().Knowledge.SaveChat {
-+				if vars.Config().Knowledge.SaveChat && awSessionUser(esn) == "" {
- 					Remember(openai.ChatCompletionMessage{
- 						Role:    openai.ChatMessageRoleUser,
- 						Content: transcribedText,

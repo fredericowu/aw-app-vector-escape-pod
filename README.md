@@ -194,12 +194,14 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 
 ## Per-robot agent session (`user` field)
 
-When the knowledge provider is `custom` (the workspace Agents Platform), every
-knowledge-graph request carries the OpenAI `user` field set to `vector-<ESN>`
-(patch `container/patches/kg-user.patch`). The agent can then keep one resumable
-CLI session per robot, so the server remembers the conversation and wire-pod no
-longer replays its own remembered chat (`kg_save_chat` is bypassed for `custom`;
-other providers are unchanged).
+When the knowledge provider is `custom` (the workspace Agents Platform) and
+`kg_save_chat` is on, every knowledge-graph request carries the OpenAI `user`
+field set to `vector-<ESN>` (patch `container/patches/kg-user.patch`). An agent
+that opts in keeps one resumable CLI session per robot and discards the history
+wire-pod replays; wire-pod keeps replaying its own remembered chat, so a backend
+that cannot resume still has context. With `kg_save_chat` off no `user` is sent
+and the robot has no memory. `wirepod_clear_chats` clears only wire-pod's local
+history, not the server-side session. Other providers are unchanged.
 
 The agent must opt in: set `params.resume_by_user=true` on the vector agent
 (AP-MT PR #272 adds that parameter). Without it the field is ignored and each

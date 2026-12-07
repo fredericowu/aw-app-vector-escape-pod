@@ -346,7 +346,7 @@ func adminTools() []Tool {
 				return text(tail(string(b), int(n))), nil
 			}},
 		getTool("wirepod_version", "Installed and latest wire-pod version (needs internet; may fail offline). Example: {}.", "/api/get_version_info"),
-		{"wirepod_clear_chats", "Clear the remembered LLM conversation history. Example: {}.", schema(false, nil, nil),
+		{"wirepod_clear_chats", "Clear wire-pod's remembered LLM conversation history (local only: an agent session resumed via the user field is NOT reset). Example: {}.", schema(false, nil, nil),
 			func(ctx context.Context, a *App, _ Args) (*Result, error) {
 				b, err := a.wp(ctx, http.MethodGet, "/api/delete_chats", nil, nil)
 				if err != nil {
