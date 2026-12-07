@@ -71,6 +71,7 @@ type App struct {
 	recGen     map[string]int
 	animMu     sync.Mutex
 	animMem    map[string][]string
+	battery    *batteryCache
 }
 
 func NewApp() *App {
@@ -87,6 +88,7 @@ func NewApp() *App {
 		tools:      map[string]Tool{},
 		recGen:     map[string]int{},
 		animMem:    map[string][]string{},
+		battery:    newBatteryCache(),
 	}
 	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools()} {
 		for _, t := range g {
@@ -174,11 +176,13 @@ func (a *App) call(ctx context.Context, t Tool, args Args) (res *Result) {
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	r, err := t.Handler(ctx, a, args)
-	if err != nil {
-		return fail("%s", err.Error())
-	}
-	return r
+	return a.withBattery(ctx, t, args, func() *Result {
+		r, err := t.Handler(ctx, a, args)
+		if err != nil {
+			return fail("%s", err.Error())
+		}
+		return r
+	})
 }
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {

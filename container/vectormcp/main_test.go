@@ -54,7 +54,10 @@ type fakeRobot struct {
 	failState     int    // EventStream fails this many times with DeadlineExceeded first
 	listCalls     int
 	stateCalls    int
-	onList        func() // called when a ListAnimations failure is injected
+	onList        func()                         // called when a ListAnimations failure is injected
+	battery       *vectorpb.BatteryStateResponse // nil = 4.1 V on the charger platform
+	batteryErr    bool
+	batteryCalls  int
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -78,6 +81,16 @@ func (f *fakeRobot) VersionState(ctx context.Context, _ *vectorpb.VersionStateRe
 	return &vectorpb.VersionStateResponse{OsVersion: "1.8.0-fake"}, nil
 }
 func (f *fakeRobot) BatteryState(context.Context, *vectorpb.BatteryStateRequest) (*vectorpb.BatteryStateResponse, error) {
+	f.mu.Lock()
+	f.batteryCalls++
+	b, fail := f.battery, f.batteryErr
+	f.mu.Unlock()
+	if fail {
+		return nil, status.Error(codes.Unavailable, "battery down")
+	}
+	if b != nil {
+		return b, nil
+	}
 	return &vectorpb.BatteryStateResponse{BatteryVolts: 4.1, IsOnChargerPlatform: true}, nil
 }
 func (f *fakeRobot) BehaviorControl(st vectorpb.ExternalInterface_BehaviorControlServer) error {

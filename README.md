@@ -113,6 +113,34 @@ Weather and LLM keys are passed as tool arguments by the calling agent (the pod 
 store); they are masked in tool output and never logged, but they do appear in the caller's transcript.
 Examples use `192.168.1.50`; nothing installation-specific is committed.
 
+### Battery block and low-battery guard
+
+Every robot-facing tool result (any tool that takes `serial`, except `get_battery`, `get_status` and `stop`,
+which report or must not wait on it) carries a compact `battery` block so the calling LLM can watch the charge:
+
+```json
+"battery": {"level": "nominal", "volts": 3.97, "charging": false, "on_charger_platform": false,
+            "warning": "Off the charger for 24 min; consider go_to_charger before the battery runs low."}
+```
+
+- `level` is `low`, `nominal`, `full` or `unknown`; `warning` appears only when the battery is low and not
+  charging, or the robot has been off the charger for a long time.
+- Backward compatible: a JSON-object result gets one extra `battery` key; any other result (image, plain text,
+  error) gets one extra trailing text block `{"battery": {...}}`. Existing fields and block order are unchanged.
+- The reading is cached for 30 s per robot (10 s back-off after a failed read) with a 3 s read timeout. A failed
+  read never fails or blocks a tool: the block is simply omitted.
+
+Low-battery guard: while the battery is low and Vector is not charging, `drive_wheels`, `drive_straight`,
+`turn_in_place`, `leave_charger` and every `do_behavior` with risk `motion` or `driving` (except `go_to_charger`)
+are refused with an error telling the LLM to call `go_to_charger`. Never guarded: `go_to_charger`, `stop`,
+`get_status`, `take_photo`, speech, animations, head and lift. If the battery cannot be read the guard stays open.
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `VECTORMCP_LOW_BATTERY_GUARD` | `on` | `off` disables the refusal (the warning is still shown) |
+| `VECTORMCP_LOW_BATTERY_VOLTS` | `3.6` | Not charging at or below this voltage counts as low, in addition to the robot's own `low` level. `0` uses only the robot's level |
+| `VECTORMCP_OFF_DOCK_WARN_MIN` | `20` | Minutes off the charger platform before the off-dock warning |
+
 ## Robot in another workspace
 
 The robot can live on a different workspace than the agent that talks to it. The app contributes the scoped gateway profile `vector-remote` (17 tools: behaviors, animations, eye colour, status, location, settings, connection test, photos) so the robot's workspace can publish just that belt. The agent's workspace registers it as an external `http` upstream and points its `vector-voice` profile at it. The full runbook, rollback and the photo recipe are in `skills/aw-vector-escape-pod/SKILL.md`.
