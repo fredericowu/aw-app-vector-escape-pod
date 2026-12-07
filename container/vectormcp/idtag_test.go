@@ -23,7 +23,7 @@ func (f *fakeRobot) actionFor(name string, tag int32) (*vectorpb.ActionResult, e
 	tagMu.Lock()
 	tagSeen[name] = append(tagSeen[name], tag)
 	tagMu.Unlock()
-	if tag < idTagMin || tag > idTagMax {
+	if tag < int32(vectorpb.ActionTagConstants_FIRST_SDK_TAG) || tag > int32(vectorpb.ActionTagConstants_LAST_SDK_TAG) {
 		return nil, status.Error(codes.InvalidArgument, "Invalid Action tag_id")
 	}
 	return &vectorpb.ActionResult{Code: vectorpb.ActionResult_ACTION_RESULT_SUCCESS}, nil
@@ -78,6 +78,13 @@ func (f *fakeRobot) PlaceObjectOnGroundHere(_ context.Context, r *vectorpb.Place
 	return &vectorpb.PlaceObjectOnGroundHereResponse{Result: res}, nil
 }
 
+func TestIdTagBoundsMatchTheSDK(t *testing.T) {
+	if idTagMin != int32(vectorpb.ActionTagConstants_FIRST_SDK_TAG) || idTagMax != int32(vectorpb.ActionTagConstants_LAST_SDK_TAG) {
+		t.Fatalf("allocator range %d..%d differs from the SDK's %d..%d", idTagMin, idTagMax,
+			vectorpb.ActionTagConstants_FIRST_SDK_TAG, vectorpb.ActionTagConstants_LAST_SDK_TAG)
+	}
+}
+
 func TestNextIdTagStaysInSDKRangeAndWraps(t *testing.T) {
 	seen := map[int32]bool{}
 	for i := 0; i < 5; i++ {
@@ -123,8 +130,8 @@ func TestEverySDKActionRequestCarriesAValidIdTag(t *testing.T) {
 			tagMu.Lock()
 			tags := tagSeen[tc.key]
 			tagMu.Unlock()
-			if len(tags) != 1 || tags[0] < idTagMin || tags[0] > idTagMax {
-				t.Fatalf("%s sent id_tag %v, want one tag in %d..%d", tc.key, tags, idTagMin, idTagMax)
+			if len(tags) != 1 || tags[0] < int32(vectorpb.ActionTagConstants_FIRST_SDK_TAG) || tags[0] > int32(vectorpb.ActionTagConstants_LAST_SDK_TAG) {
+				t.Fatalf("%s sent id_tag %v, want one tag in the SDK range", tc.key, tags)
 			}
 		})
 	}
