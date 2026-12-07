@@ -69,7 +69,7 @@ func levelName(l vectorpb.BatteryLevel) string {
 
 // reading returns the cached or freshly read battery state for the robot the args target. ok=false means
 // no usable reading (no robot, unreachable): callers must treat that as "unknown", never as an error.
-func (a *App) reading(ctx context.Context, args Args) (string, batteryEntry, bool) {
+func (a *App) reading(ctx context.Context, args Args, fresh bool) (string, batteryEntry, bool) {
 	r, err := a.pick(args.Str("serial"))
 	if err != nil {
 		return "", batteryEntry{}, false
@@ -79,7 +79,7 @@ func (a *App) reading(ctx context.Context, args Args) (string, batteryEntry, boo
 	e := bc.last[r.Esn]
 	if e != nil {
 		age := time.Since(e.at)
-		if (e.ok && age < batteryTTL) || (!e.ok && age < batteryRetryAfter) {
+		if (e.ok && age < batteryTTL && !(fresh && (e.charging || e.onPlatform))) || (!e.ok && age < batteryRetryAfter) {
 			cp := *e
 			bc.mu.Unlock()
 			return r.Esn, cp, e.ok
@@ -126,7 +126,7 @@ func (e batteryEntry) isLow(cfg batteryConfig) bool {
 	if e.charging {
 		return false
 	}
-	return e.level == "low" || (cfg.lowVolts > 0 && e.volts > 0 && e.volts <= cfg.lowVolts)
+	return e.level == "low" || (cfg.lowVolts > 0 && e.volts > 0 && float32(e.volts) <= float32(cfg.lowVolts))
 }
 
 // block renders the compact battery block shown on every robot-facing result.
@@ -134,7 +134,11 @@ func (e batteryEntry) block(cfg batteryConfig) map[string]any {
 	m := map[string]any{"level": e.level, "volts": round2(e.volts), "charging": e.charging, "on_charger_platform": e.onPlatform}
 	switch {
 	case e.isLow(cfg):
-		m["warning"] = fmt.Sprintf("Battery LOW (%.2f V) and not charging. Motion tools are refused until he charges: call go_to_charger now.", e.volts)
+		if cfg.guard {
+			m["warning"] = fmt.Sprintf("Battery LOW (%.2f V) and not charging. Motion tools are refused until he charges: call go_to_charger now.", e.volts)
+		} else {
+			m["warning"] = fmt.Sprintf("Battery LOW (%.2f V) and not charging. Call go_to_charger soon.", e.volts)
+		}
 	case !e.onPlatform && !e.offSince.IsZero() && time.Since(e.offSince) >= cfg.offDockMax:
 		m["warning"] = fmt.Sprintf("Off the charger for %d min; consider go_to_charger before the battery runs low.", int(time.Since(e.offSince).Minutes()))
 	}
@@ -151,7 +155,7 @@ func (t Tool) hasSerial() bool {
 }
 
 // batteryExempt tools already report the battery themselves, or must never wait on an extra robot dial.
-var batteryExempt = map[string]bool{"get_battery": true, "get_status": true, "stop": true}
+var batteryExempt = map[string]bool{"get_battery": true, "get_status": true, "stop": true, "stop_behavior": true}
 
 // motionGuarded reports whether the call moves the robot's body: the tools below and every non-safe behavior
 // except docking. go_to_charger, stop, get_status and take_photo are never guarded.
@@ -173,14 +177,14 @@ func (a *App) withBattery(ctx context.Context, t Tool, args Args, run func() *Re
 	}
 	cfg := loadBatteryConfig()
 	if cfg.guard && motionGuarded(t, args) {
-		if _, e, ok := a.reading(ctx, args); ok && e.isLow(cfg) {
+		if _, e, ok := a.reading(ctx, args, true); ok && e.isLow(cfg) {
 			res := fail("%s refused: battery is low (%s, %.2f V) and Vector is not charging, so moving risks him dying off the charger. Call go_to_charger first, wait for him to charge, then retry.", t.Name, e.level, e.volts)
 			return attachBattery(res, e.block(cfg))
 		}
 	}
 	res := run()
 	// Re-read (cached) after the tool: the block describes the robot now, not before the action.
-	if _, e, ok := a.reading(ctx, args); ok {
+	if _, e, ok := a.reading(ctx, args, false); ok {
 		return attachBattery(res, e.block(cfg))
 	}
 	return res

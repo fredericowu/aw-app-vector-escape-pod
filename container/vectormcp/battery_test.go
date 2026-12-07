@@ -166,6 +166,48 @@ func TestLowBatteryRefusesMotionButNotDockStopStatusPhoto(t *testing.T) {
 	}
 }
 
+func TestStaleChargingReadingIsRefreshedBeforeMotion(t *testing.T) {
+	e := newEnv(t, true)
+	charging := lowOffDock()
+	charging.IsCharging, charging.IsOnChargerPlatform = true, true
+	e.setBattery(charging, false)
+	e.call(t, "say_text", map[string]any{"text": "prime cache"}) // cache now says charging
+	e.robot.mu.Lock()
+	e.robot.battery = lowOffDock() // left the dock; cache is NOT reset
+	e.robot.mu.Unlock()
+	r := e.call(t, "drive_straight", map[string]any{"distance_mm": 50})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "battery is low") {
+		t.Fatalf("stale charging exception must not allow motion: %+v", r)
+	}
+}
+
+func TestStopBehaviorDoesNotReadBattery(t *testing.T) {
+	e := newEnv(t, true)
+	e.setBattery(nil, false)
+	e.call(t, "stop_behavior", nil)
+	e.robot.mu.Lock()
+	n := e.robot.batteryCalls
+	e.robot.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("stop_behavior read the battery %d times", n)
+	}
+}
+
+func TestVoltsCutoffComparedAtFloat32Precision(t *testing.T) {
+	cfg := batteryConfig{guard: true, lowVolts: 3.7}
+	if !(batteryEntry{level: "nominal", volts: float64(float32(3.7))}).isLow(cfg) {
+		t.Fatal("3.7 V on the wire must count as at the 3.7 cutoff")
+	}
+}
+
+func TestWarningTextFollowsGuardSetting(t *testing.T) {
+	cfg := batteryConfig{guard: false, lowVolts: 3.6}
+	w, _ := batteryEntry{level: "low", volts: 3.5}.block(cfg)["warning"].(string)
+	if strings.Contains(w, "refused") || !strings.Contains(w, "go_to_charger") {
+		t.Fatalf("guard off warning: %q", w)
+	}
+}
+
 func TestLowBatteryWhileChargingAllowsMotion(t *testing.T) {
 	e := newEnv(t, true)
 	b := lowOffDock()
