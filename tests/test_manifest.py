@@ -153,7 +153,7 @@ def test_aw_vector_skill_names_every_tool():
 def test_whisper_stt_config_is_wired_and_the_key_is_secret():
     m = json.loads((ROOT / "aw-app.json").read_text())
     props = m["config_schema"]["properties"]
-    assert props["stt_service"]["enum"] == ["vosk", "whisper"] and props["stt_service"]["default"] == "whisper"
+    assert props["stt_service"]["enum"] == ["vosk", "whisper"] and props["stt_service"]["default"] == "vosk"
     assert props["openai_api_key"]["x-secret"] is True and props["openai_api_key"]["default"] == ""
     assert props["kg_intentgraph"]["default"] == "true"
     env = m["runtime"]["env"]

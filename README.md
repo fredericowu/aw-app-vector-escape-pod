@@ -179,7 +179,7 @@ happen. On Linux also run `loginctl enable-linger $USER` so it starts without a 
 | Setting | Default | Meaning |
 |---|---|---|
 | `stt_language` | `en-US` | wire-pod `STT_LANGUAGE`, used on first setup and by vosk. Once set up, change it with `wirepod_set_stt` or the web UI |
-| `stt_service` | `whisper` | `whisper` (OpenAI Whisper API: English and Portuguese both work; needs `openai_api_key`, without one the pod falls back to vosk) or `vosk` (local, one language). Applied on every start, also on an already set-up pod |
+| `stt_service` | `vosk` | `vosk` (local, one language) or `whisper` (OpenAI Whisper API: English and Portuguese both work; needs `openai_api_key`, without one the pod falls back to vosk). Whisper sends audio to OpenAI, so it is an explicit choice (the fresh-install runbook selects it); the default stays local so upgrading never changes where audio goes. Applied on every start, also on an already set-up pod |
 | `whisper_language_mode` | `auto` | `auto`: OpenAI detects each utterance's language (English and Portuguese both work); `pinned`: declare the pod's saved language. The saved language still selects wire-pod's intent set |
 | `stt_end_silence_ms` | `800` | `whisper` only: silence (100 to 5000 ms) before the utterance counts as finished. wire-pod's built-in 230 ms cut long sentences at the first pause |
 | `openai_api_key` | empty | secret; needed for `whisper`. Audio is sent to OpenAI. Empty key: the pod logs an error and falls back to vosk |

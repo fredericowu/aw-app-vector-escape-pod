@@ -425,9 +425,9 @@
           "vosk",
           "whisper"
         ],
-        "default": "whisper",
+        "default": "vosk",
         "title": "Speech recognition",
-        "description": "'whisper' (default) sends the robot's audio to OpenAI's Whisper API, so English and Portuguese both work, and needs an OpenAI API key below. 'vosk' recognises speech locally (one language at a time, set in 'Speech language'). With 'whisper' and no key the pod logs an error and falls back to vosk. Applied on every start, also on a pod that is already set up. Changing it recreates the container."
+        "description": "'vosk' (default) recognises speech locally (one language at a time, set in 'Speech language'). 'whisper' sends the robot's audio to OpenAI's Whisper API, so English and Portuguese both work, and needs an OpenAI API key below; choose it explicitly, audio then leaves the machine. With 'whisper' and no key the pod logs an error and falls back to vosk. Applied on every start, also on a pod that is already set up. Changing it recreates the container."
       },
       "openai_api_key": {
         "type": "string",
