@@ -246,23 +246,33 @@ def doctor_checks(args, system, runner=None):
         checks.append({"id": cid, "ok": ok, "level": level or ("ok" if ok else "fail"),
                        "detail": detail, "fix": "" if ok else fix})
 
-    expected = resolve_ip(args.ip)
-    resolved = lookup(args.name)
-    add("name", expected in resolved,
-        "%s.local -> %s (expected %s)" % (args.name, ",".join(resolved) or "no answer", expected),
-        "run '%s install' so the name is announced, and check that this host's firewall "
-        "allows mDNS (UDP 5353)" % me)
-    for port in POD_PORTS:
-        up = probe(expected, port)
-        add("port_%d" % port, up, "%s:%d %s" % (expected, port, "open" if up else "closed"),
-            "start the Escape Pod container and check that port %d is published on the host" % port)
+    try:
+        expected = resolve_ip(args.ip)
+    except AnnounceError as exc:
+        expected = None
+        add("lan_ip", False, str(exc), "connect to the LAN or pass --ip <this host's IPv4>")
+    if expected is None:
+        for cid in ["name"] + ["port_%d" % p for p in POD_PORTS]:
+            add(cid, False, "unavailable: no LAN IP", "fix lan_ip first")
+    else:
+        resolved = lookup(args.name)
+        add("name", expected in resolved,
+            "%s.local -> %s (expected %s)" % (args.name, ",".join(resolved) or "no answer", expected),
+            "run '%s install' so the name is announced, and check that this host's firewall "
+            "allows mDNS (UDP 5353)" % me)
+        for port in POD_PORTS:
+            up = probe(expected, port)
+            add("port_%d" % port, up, "%s:%d %s" % (expected, port, "open" if up else "closed"),
+                "start the Escape Pod container and check that port %d is published on the host"
+                % port)
 
     argv = service_status_argv(system)
     if argv is None:
         add("login_service", False, "unsupported OS %r" % system, "see the README for this OS")
     else:
         done = runner(argv)
-        loaded = done is not None and done.returncode == 0
+        loaded = done is not None and done.returncode == 0 and (
+            system != "Linux" or done.stdout.strip() == "enabled")
         add("login_service", loaded,
             "announcer %s at login" % ("starts" if loaded else "is not set to start"),
             "run '%s install' (keeps the name announced after a reboot)" % me)
@@ -360,7 +370,8 @@ def cmd_install(args, system):
     if not args.dry_run:
         check_backend(system)
         INSTALL_DIR.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
+        if src != dst.resolve():  # rerun from the installed copy: nothing to copy
+            shutil.copyfile(src, dst)
         os.chmod(dst, 0o755)
         agent.parent.mkdir(parents=True, exist_ok=True)
         agent.write_text(text)

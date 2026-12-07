@@ -370,7 +370,7 @@ def test_doctor_reports_each_problem_with_a_fix(monkeypatch):
 
 def test_doctor_linux_has_no_sleep_row(monkeypatch):
     doctor_env(monkeypatch, ["192.168.1.50"], {80, 443, 8084})
-    checks = by_id(ea.doctor_checks(args_for(), "Linux", lambda argv: Done(0)))
+    checks = by_id(ea.doctor_checks(args_for(), "Linux", lambda argv: Done(0, "enabled\n")))
     assert "mac_sleep" not in checks and checks["login_service"]["ok"]
 
 
@@ -390,3 +390,38 @@ def test_doctor_cli_prints_fixes_and_never_runs_them(monkeypatch, capsys):
     assert json.loads(out)["ok"] is False
     assert "fix name:" in err and "fix login_service:" in err
     assert all(a[0] in ("launchctl", "pmset") for a in calls)
+
+
+@pytest.mark.parametrize("state", ["enabled-runtime", "static", "disabled", ""])
+def test_doctor_linux_only_persistent_enablement_is_healthy(monkeypatch, state):
+    doctor_env(monkeypatch, ["192.168.1.50"], {80, 443, 8084})
+    checks = by_id(ea.doctor_checks(args_for(), "Linux", lambda argv: Done(0, state + "\n")))
+    assert not checks["login_service"]["ok"]
+
+
+def test_doctor_without_a_lan_ip_still_runs_host_checks(monkeypatch, capsys):
+    def boom(explicit):
+        raise ea.AnnounceError("no default route, cannot detect the LAN IP; pass --ip")
+    monkeypatch.setattr(ea, "resolve_ip", boom)
+    monkeypatch.setattr(ea.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(ea, "run_quiet", lambda argv, timeout=8: Done(0, PMSET_SLEEPY))
+    rc, out, err = run(["doctor"], capsys)
+    report = json.loads(out)
+    checks = by_id(report["checks"])
+    assert rc == 1 and report["ok"] is False
+    assert not checks["lan_ip"]["ok"] and not checks["name"]["ok"]
+    assert "mac_sleep" in checks and "login_service" in checks
+
+
+def test_install_rerun_from_the_installed_copy_does_not_copy_onto_itself(monkeypatch, tmp_path):
+    install = tmp_path / "pod"
+    install.mkdir()
+    script = install / "escapepod_announce.py"
+    script.write_text("#!/usr/bin/env python3\n")
+    monkeypatch.setattr(ea, "INSTALL_DIR", install)
+    monkeypatch.setattr(ea, "__file__", str(script))
+    monkeypatch.setattr(ea, "check_backend", lambda system: None)
+    monkeypatch.setattr(ea, "sh", lambda argv, dry, check=True: 0)
+    monkeypatch.setattr(ea.Path, "home", classmethod(lambda cls: tmp_path))
+    args = ea.build_parser().parse_args(["install"])
+    assert ea.cmd_install(args, "Linux") == 0
