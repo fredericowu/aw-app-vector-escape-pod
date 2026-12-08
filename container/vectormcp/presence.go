@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -244,7 +243,7 @@ type presenceRT struct {
 	// verify proves the thing answering on the port is THIS robot: on a bridged install with no robot_ip the
 	// recorded address can be the pod itself, which listens on 443 whether or not the robot is on.
 	verify func(ctx context.Context, serial string) bool
-	scan   func(ctx context.Context, ip, port, serial string) string
+	scan   func(ctx context.Context, ip, port string, names ...string) string
 	mu     sync.Mutex
 	heard  map[string]time.Time
 }
@@ -355,7 +354,7 @@ func (p *presenceRT) check(ctx context.Context, r Robot) {
 	cand := ""
 	if p.scan != nil {
 		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		cand = p.scan(sctx, r.IP, p.a.RobotPort, r.Esn)
+		cand = p.scan(sctx, r.IP, p.a.RobotPort, r.Esn, r.Name)
 		cancel()
 	}
 	if cand == r.IP {
@@ -419,11 +418,11 @@ func (a *App) robotAnswers(ctx context.Context, serial string) bool {
 }
 
 // scanForRobot looks through the /24 of the configured address for a host whose SDK-port certificate names
-// the robot's serial and returns its address ("" when none or when the configured address is not a private
+// the robot (its serial or its paired name; Vector's SDK certificate carries the name) and returns its address ("" when none or when the configured address is not a private
 // IPv4). Read-only: a TLS handshake, no request is sent.
-func scanForRobot(ctx context.Context, ip, port, serial string) string {
+func scanForRobot(ctx context.Context, ip, port string, names ...string) string {
 	base := net.ParseIP(ip).To4()
-	if base == nil || !(base.IsPrivate() || base.IsLoopback()) || serial == "" {
+	if base == nil || !(base.IsPrivate() || base.IsLoopback()) || !anyName(names) {
 		return ""
 	}
 	var (
@@ -442,7 +441,7 @@ func scanForRobot(ctx context.Context, ip, port, serial string) string {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if ctx.Err() == nil && certNamesSerial(ctx, cand, port, serial) {
+			if ctx.Err() == nil && certNamesRobot(ctx, cand, port, names) {
 				mu.Lock()
 				found = append(found, cand)
 				mu.Unlock()
@@ -453,11 +452,23 @@ func scanForRobot(ctx context.Context, ip, port, serial string) string {
 	if len(found) == 0 {
 		return ""
 	}
-	sort.Strings(found)
+	// Two hosts that both look like the robot: report none rather than send the operator to the wrong one.
+	if len(found) != 1 {
+		return ""
+	}
 	return found[0]
 }
 
-func certNamesSerial(ctx context.Context, ip, port, serial string) bool {
+func anyName(names []string) bool {
+	for _, n := range names {
+		if strings.TrimSpace(n) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func certNamesRobot(ctx context.Context, ip, port string, names []string) bool {
 	d := net.Dialer{Timeout: 600 * time.Millisecond}
 	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, port))
 	if err != nil {
@@ -473,8 +484,22 @@ func certNamesSerial(ctx context.Context, ip, port, serial string) bool {
 	if len(certs) == 0 {
 		return false
 	}
-	names := certs[0].Subject.CommonName + " " + strings.Join(certs[0].DNSNames, " ")
-	return strings.Contains(strings.ToLower(names), strings.ToLower(serial))
+	ids := append([]string{certs[0].Subject.CommonName}, certs[0].DNSNames...)
+	for i, n := range names {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n == "" {
+			continue
+		}
+		for _, id := range ids {
+			id = strings.ToLower(strings.TrimSpace(id))
+			// names[0] is the serial, distinctive enough to sit inside a longer identity ("Vector-00E00000");
+			// the robot name must be the whole identity so "Vector-A1B2-backup" is not "Vector-A1B2".
+			if id == n || (i == 0 && strings.Contains(id, n)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ---- tool and self-check ----
