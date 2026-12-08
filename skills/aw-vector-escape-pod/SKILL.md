@@ -70,7 +70,7 @@ Rollback: DELETE `/admin/external-upstreams/vector-remote` on aw, PUT aw configs
 
 ### Photos: getting the bytes into a file
 
-`take_photo` and `get_photo` return an MCP `image` content block (base64 JPEG in `data`, plus a text block with `bytes`/`saved`); the `saved` path is on the robot's pod (Mac), not reachable from aw. The image block is the only copy that crosses the gateway, so a chat agent saves it from Bash and sends the file with `[[ATTACH: path]]`:
+`take_photo`, `get_photo`, `camera_burst` (several images in one result) and `step_and_look` return MCP `image` content blocks (base64 JPEG in `data`, plus a text block with `bytes`/`saved`); the `saved` path is on the robot's pod (Mac), not reachable from aw. The image block is the only copy that crosses the gateway, so a chat agent saves it from Bash and sends the file with `[[ATTACH: path]]`:
 
 ```bash
 python3 - <<'PY'

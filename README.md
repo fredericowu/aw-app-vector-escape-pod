@@ -79,7 +79,8 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 |  | `turn_in_place` | Turn by degrees |
 |  | `set_head_angle` | -22..45 degrees |
 |  | `set_lift_height` | 32..92 mm |
-|  | `go_to_charger` | Dock on the charger |
+|  | `go_to_charger` | Dock on the charger: checks the charger is in view (`force=true` skips), 180 s deadline (`timeout_s` 30..240), confirms the platform |
+|  | `step_and_look` | Small step and/or turn, then a photo; battery-guarded, head angle re-sent before every look |
 |  | `leave_charger` | Drive off the charger |
 |  | `stop` | Zero motors and release control |
 |  | `trigger_intent` | Fire a wire-pod/Vector cloud intent by name |
@@ -91,6 +92,7 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 | Perception | `take_photo` | Live camera frame as an image (also saved under /images) |
 |  | `list_photos` | Photos stored on the robot |
 |  | `get_photo` | One stored photo as an image |
+|  | `camera_burst` | 5 frames by default (max 10) as images plus saved paths and the battery; does not move the robot |
 |  | `delete_photo` | Delete a photo (confirm=true) |
 |  | `list_faces` | Learned faces |
 |  | `rename_face` | Rename a face |
@@ -147,7 +149,7 @@ which report or must not wait on it) carries a compact `battery` block so the ca
   read never fails or blocks a tool: the block is simply omitted.
 
 Low-battery guard: while the battery is low and Vector is not charging, `drive_wheels`, `drive_straight`,
-`turn_in_place`, `leave_charger` and every `do_behavior` with risk `motion` or `driving` (except `go_to_charger`)
+`turn_in_place`, `leave_charger`, `step_and_look` (when it moves) and every `do_behavior` with risk `motion` or `driving` (except `go_to_charger`)
 are refused with an error telling the LLM to call `go_to_charger`. Never guarded: `go_to_charger`, `stop`,
 `get_status`, `take_photo`, speech, animations, head and lift. If the battery cannot be read the guard stays open.
 

@@ -61,6 +61,12 @@ type fakeRobot struct {
 	stream        bool   // EventStream stays open and keeps sending
 	mute          bool   // stream open but silent
 	onSay         func() // called when SayText arrives
+	chargerSeen   bool   // object_event streams report the charger
+	dockResult    vectorpb.BehaviorResults
+	dockErr       error
+	dockDelay     time.Duration
+	onDock        func()
+	failTurn      bool
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -151,7 +157,7 @@ func (f *fakeRobot) statusBits() uint32 {
 	}
 	return uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_ON_CHARGER)
 }
-func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalInterface_EventStreamServer) error {
+func (f *fakeRobot) EventStream(req *vectorpb.EventRequest, st vectorpb.ExternalInterface_EventStreamServer) error {
 	f.mu.Lock()
 	f.stateCalls++
 	fail := f.failState > 0
@@ -161,6 +167,18 @@ func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalIn
 	f.mu.Unlock()
 	if fail {
 		return status.Error(codes.DeadlineExceeded, "no event")
+	}
+	for _, w := range req.GetWhiteList().GetList() {
+		if w == "object_event" {
+			f.mu.Lock()
+			seen := f.chargerSeen
+			f.mu.Unlock()
+			if !seen {
+				return nil // stream ends with nothing observed
+			}
+			return st.Send(&vectorpb.EventResponse{Event: &vectorpb.Event{EventType: &vectorpb.Event_ObjectEvent{ObjectEvent: &vectorpb.ObjectEvent{
+				ObjectEventType: &vectorpb.ObjectEvent_RobotObservedObject{RobotObservedObject: &vectorpb.RobotObservedObject{ObjectType: vectorpb.ObjectType_CHARGER_BASIC}}}}}})
+		}
 	}
 	send := func() error {
 		f.mu.Lock()
@@ -189,10 +207,30 @@ func (f *fakeRobot) EventStream(_ *vectorpb.EventRequest, st vectorpb.ExternalIn
 }
 
 func (f *fakeRobot) silent() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.mute }
-func (f *fakeRobot) DriveOnCharger(context.Context, *vectorpb.DriveOnChargerRequest) (*vectorpb.DriveOnChargerResponse, error) {
+func (f *fakeRobot) DriveOnCharger(ctx context.Context, _ *vectorpb.DriveOnChargerRequest) (*vectorpb.DriveOnChargerResponse, error) {
 	f.rec("dock")
-	return &vectorpb.DriveOnChargerResponse{}, nil
+	if f.onDock != nil {
+		f.onDock()
+	}
+	f.mu.Lock()
+	res, err, d := f.dockResult, f.dockErr, f.dockDelay
+	f.mu.Unlock()
+	if d > 0 {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if res == 0 && !f.dockExplicit() {
+		res = vectorpb.BehaviorResults_BEHAVIOR_COMPLETE_STATE
+	}
+	return &vectorpb.DriveOnChargerResponse{Result: res}, nil
 }
+func (f *fakeRobot) dockExplicit() bool { return f.dockResult != 0 }
 
 // ServeHTTP is the robot's HTTPS gateway (same port as gRPC), like the real robot's /v1/update_settings.
 func (f *fakeRobot) update(rw http.ResponseWriter, r *http.Request) {

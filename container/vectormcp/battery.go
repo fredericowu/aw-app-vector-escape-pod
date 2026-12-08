@@ -171,11 +171,23 @@ func motionGuarded(t Tool, args Args) bool {
 	switch t.Name {
 	case "drive_wheels", "drive_straight", "turn_in_place", "leave_charger":
 		return true
+	case "step_and_look":
+		s, err := parseStep(args)
+		return err != nil || s.moves() // a pure look never moves; a bad argument is rejected by the tool itself
 	case "do_behavior":
 		b, ok := findBehavior(args.Str("name"))
 		return ok && b.Risk != riskSafe && b.Name != "go_to_charger"
 	}
 	return false
+}
+
+// invalidate makes the cached reading stale so the next read dials the robot, keeping the off-dock clock.
+func (bc *batteryCache) invalidate(esn string) {
+	bc.mu.Lock()
+	if e := bc.last[esn]; e != nil {
+		e.at = time.Time{}
+	}
+	bc.mu.Unlock()
 }
 
 // withBattery runs the battery guard before a tool and appends the battery block to its result after.

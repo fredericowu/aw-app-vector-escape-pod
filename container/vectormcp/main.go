@@ -182,7 +182,7 @@ func (a *App) call(ctx context.Context, t Tool, args Args) (res *Result) {
 			res = fail("internal error in %s: %v", t.Name, r)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, toolTimeout(t, args))
 	defer cancel()
 	return a.withBattery(ctx, t, args, func() *Result {
 		r, err := t.Handler(ctx, a, args)

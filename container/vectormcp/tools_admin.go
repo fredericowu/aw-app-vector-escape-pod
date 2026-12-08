@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -20,8 +19,12 @@ func isJPEG(b []byte) bool { return len(b) > 3 && b[0] == 0xFF && b[1] == 0xD8 }
 
 func imageResult(b []byte, note any) *Result {
 	r := jsonResult(note)
-	r.Content = append(r.Content, Content{Type: "image", Data: base64.StdEncoding.EncodeToString(b), MimeType: "image/jpeg"})
+	r.Content = append(r.Content, imageContent(b))
 	return r
+}
+
+func imageContent(b []byte) Content {
+	return Content{Type: "image", Data: base64.StdEncoding.EncodeToString(b), MimeType: "image/jpeg"}
 }
 
 func perceptionTools() []Tool {
@@ -31,23 +34,20 @@ func perceptionTools() []Tool {
 			schema(true, nil, map[string]any{"high_resolution": boolean("Request the full-size frame")}),
 			func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withConn(ctx, args, func(c *Conn) (*Result, error) {
-					resp, err := c.CaptureSingleImage(ctx, &vectorpb.CaptureSingleImageRequest{EnableHighResolution: args.Bool("high_resolution")})
+					data, enc, saved, err := a.captureFrame(ctx, c, args.Bool("high_resolution"), fmt.Sprintf("vector-%s.jpg", time.Now().UTC().Format("20060102-150405")))
 					if err != nil {
-						return nil, fmt.Errorf("camera capture failed: %v", err)
+						return nil, err
 					}
-					if !isJPEG(resp.Data) {
-						return nil, fmt.Errorf("robot returned a non-JPEG frame (encoding %s, %d bytes)", resp.ImageEncoding, len(resp.Data))
+					note := map[string]any{"ok": true, "bytes": len(data), "encoding": enc}
+					if saved != "" {
+						note["saved"] = saved
 					}
-					note := map[string]any{"ok": true, "bytes": len(resp.Data), "encoding": resp.ImageEncoding.String()}
-					if err := os.MkdirAll(a.ImagesDir, 0o755); err == nil {
-						p := filepath.Join(a.ImagesDir, fmt.Sprintf("vector-%s.jpg", time.Now().UTC().Format("20060102-150405")))
-						if os.WriteFile(p, resp.Data, 0o644) == nil {
-							note["saved"] = p
-						}
-					}
-					return imageResult(resp.Data, note), nil
+					return imageResult(data, note), nil
 				})
 			}},
+		{"camera_burst", "Take several camera frames in a row (default 5, max 10, interval_ms apart) and return them all as images plus the saved paths and the battery. Does not move the robot; use step_and_look to move and look. Example: {\"frames\":5,\"interval_ms\":400}.",
+			schema(true, nil, map[string]any{"frames": intg("1..10, default 5"), "interval_ms": intg("Pause between frames, 0..5000, default 400"), "high_resolution": boolean("Request full-size frames (bigger result)")}),
+			cameraBurst},
 		{"list_photos", "List photos stored on the robot (id and timestamp). Example: {}.",
 			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withConn(ctx, args, func(c *Conn) (*Result, error) {
