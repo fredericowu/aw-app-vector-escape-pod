@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -453,7 +452,10 @@ func scanForRobot(ctx context.Context, ip, port string, names ...string) string 
 	if len(found) == 0 {
 		return ""
 	}
-	sort.Strings(found)
+	// Two hosts that both look like the robot: report none rather than send the operator to the wrong one.
+	if len(found) != 1 {
+		return ""
+	}
 	return found[0]
 }
 
@@ -482,10 +484,19 @@ func certNamesRobot(ctx context.Context, ip, port string, names []string) bool {
 	if len(certs) == 0 {
 		return false
 	}
-	have := strings.ToLower(certs[0].Subject.CommonName + " " + strings.Join(certs[0].DNSNames, " "))
-	for _, n := range names {
-		if n = strings.ToLower(strings.TrimSpace(n)); n != "" && strings.Contains(have, n) {
-			return true
+	ids := append([]string{certs[0].Subject.CommonName}, certs[0].DNSNames...)
+	for i, n := range names {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n == "" {
+			continue
+		}
+		for _, id := range ids {
+			id = strings.ToLower(strings.TrimSpace(id))
+			// names[0] is the serial, distinctive enough to sit inside a longer identity ("Vector-00E00000");
+			// the robot name must be the whole identity so "Vector-A1B2-backup" is not "Vector-A1B2".
+			if id == n || (i == 0 && strings.Contains(id, n)) {
+				return true
+			}
 		}
 	}
 	return false
