@@ -35,7 +35,7 @@ func newPresenceHarness(t *testing.T) *presenceHarness {
 	h.p.now = func() time.Time { return h.clk }
 	h.p.probe = func(context.Context, string, string) bool { return h.up }
 	h.p.verify = func(context.Context, string) bool { return true }
-	h.p.scan = func(context.Context, string, string, string) string { h.scans++; return h.cand }
+	h.p.scan = func(context.Context, string, string, ...string) string { h.scans++; return h.cand }
 	e.app.events.now = h.p.now
 	e.app.events.st.d.Subs = []*Subscription{{ID: "s1", Serial: "00e00000", GrantID: "g1", Enabled: true, CooldownS: 60,
 		Events: []string{evRobotOffline, evRobotOnline}}}
@@ -398,6 +398,16 @@ func TestScanFindsTheHostWhoseCertNamesTheSerialAndOnlyThat(t *testing.T) {
 	serveTLS(t, "127.0.0.10", port, "Vector-DEADBEEF")
 	if got := scanForRobot(context.Background(), "127.0.0.1", port, "00e00000"); got != "127.0.0.9" {
 		t.Fatalf("candidate %q", got)
+	}
+	if got := scanForRobot(context.Background(), "127.0.0.1", port, "00e00000", "Vector-A1B2"); got != "127.0.0.9" {
+		t.Fatalf("serial still matches when a name is given, got %q", got)
+	}
+	serveTLS(t, "127.0.0.11", port, "Vector-A1B2")
+	if got := scanForRobot(context.Background(), "127.0.0.1", port, "12345678", "Vector-A1B2"); got != "127.0.0.11" {
+		t.Fatalf("the paired robot name must match even when the serial is not in the cert, got %q", got)
+	}
+	if got := scanForRobot(context.Background(), "127.0.0.1", port, "12345678", ""); got != "" {
+		t.Fatalf("an empty name must not match everything, got %q", got)
 	}
 	if got := scanForRobot(context.Background(), "127.0.0.1", port, "12345678"); got != "" {
 		t.Fatalf("no host names that serial, got %q", got)
