@@ -250,6 +250,7 @@ func (a *App) selfChecks(ctx context.Context) []Check {
 		}
 	}
 	add(a.eventChecks()...)
+	add(a.presenceChecks()...)
 	return cs
 }
 

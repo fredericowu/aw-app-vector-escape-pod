@@ -22,7 +22,8 @@ const (
 )
 
 var eventTypes = map[string]bool{evOnCharger: true, evOffCharger: true, evChargingStarted: true, evChargingDone: true,
-	evPickedUp: true, evCliff: true, evLowBattery: true, evBatteryAbove: true, evBatteryBelow: true}
+	evPickedUp: true, evCliff: true, evLowBattery: true, evBatteryAbove: true, evBatteryBelow: true,
+	evRobotOffline: true, evRobotOnline: true}
 
 const (
 	defaultCooldown   = 60 * time.Second

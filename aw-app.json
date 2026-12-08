@@ -60,6 +60,7 @@
       "AW_KG_INTENTGRAPH": "${config.kg_intentgraph}",
       "AW_KG_SAVE_CHAT": "${config.kg_save_chat}",
       "VECTORMCP_PORT": "8765",
+      "VECTORMCP_OFFLINE_ALERT_MIN": "${config.offline_alert_min}",
       "AW_EVENTS_API_KEY": "${config.events_api_key}"
     },
     "volumes": [
@@ -291,7 +292,8 @@
         "wirepod_version",
         "subscribe_events",
         "unsubscribe_events",
-        "list_event_subscriptions"
+        "list_event_subscriptions",
+        "vector_presence"
       ],
       "profiles": {
         "vector": {
@@ -370,7 +372,8 @@
             "load_skill",
             "subscribe_events",
             "unsubscribe_events",
-            "list_event_subscriptions"
+            "list_event_subscriptions",
+            "vector_presence"
           ]
         },
         "vector-voice": {
@@ -427,7 +430,8 @@
             "list_photos",
             "subscribe_events",
             "unsubscribe_events",
-            "list_event_subscriptions"
+            "list_event_subscriptions",
+            "vector_presence"
           ]
         }
       }
@@ -527,6 +531,12 @@
         "default": "",
         "title": "Robot LAN address",
         "description": "Your Vector's real LAN IPv4 (reserve it in your router so it does not change). Behind a VM or bridge (macOS, rootless podman) the pod sees every robot as its own container address, so SDK calls such as volume and control dial the pod itself and fail with 'unknown service ExternalInterface'. When set, the pod redirects those dials to this address. One robot per pod. Changing it recreates the container."
+      },
+      "offline_alert_min": {
+        "type": "string",
+        "default": "5",
+        "title": "Robot offline alert (minutes)",
+        "description": "The pod probes Vector every 30 s and logs up/down changes (see the vector_presence tool). When he has been unreachable longer than this many minutes it raises one robot_offline event for subscribed agents (and robot_online when he is back), re-alerting at most once an hour. The pod cannot fix his wifi; it only makes the drop visible. Changing it recreates the container."
       },
       "agent_answers": {
         "type": "string",

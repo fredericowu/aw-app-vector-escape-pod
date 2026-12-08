@@ -363,3 +363,39 @@ func (st *eventStore) disable(id string) *Subscription {
 	}
 	return nil
 }
+
+// emitPresence queues one robot_offline / robot_online event for every active subscription of the robot that
+// asked for it, in one save (the id counters and the entries together, like step). Presence events are not
+// cooldown-gated: the presence monitor owns their rate limit.
+func (st *eventStore) emitPresence(serial, typ string, detail map[string]any, now time.Time) ([]*OutEntry, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var produced []*OutEntry
+	for _, s := range st.d.Subs {
+		if !s.Enabled || s.Rejected != "" || s.Serial != serial || !hasEvent(s.Events, typ) {
+			continue
+		}
+		s.Counter++
+		p := map[string]any{"robot_serial": serial, "event": typ, "observed_at": now.UTC().Format(time.RFC3339), "subscription": s.Label}
+		for k, v := range detail {
+			p[k] = v
+		}
+		e := &OutEntry{EventID: fmt.Sprintf("%s-%d", s.ID, s.Counter), SubID: s.ID, GrantID: s.GrantID, Serial: serial,
+			Type: typ, CreatedAt: now, NextAt: now, Status: outPending, staged: true, Payload: p}
+		st.d.Outbox = append(st.d.Outbox, e)
+		produced = append(produced, e)
+	}
+	if len(produced) == 0 {
+		return nil, nil
+	}
+	return produced, st.saveLocked()
+}
+
+func hasEvent(evs []string, t string) bool {
+	for _, e := range evs {
+		if e == t {
+			return true
+		}
+	}
+	return false
+}

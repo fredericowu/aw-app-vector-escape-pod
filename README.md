@@ -56,6 +56,7 @@ SSH-only data such as uptime and reboot, distance units (wire-pod does not expos
 |  | `subscribe_events` | Wake this agent session on charger, pick-up, cliff and battery events |
 |  | `unsubscribe_events` | End a subscription and revoke its wake grant |
 |  | `list_event_subscriptions` | Subscriptions, delivery state, local low-battery fallback |
+|  | `vector_presence` | Up/down, last seen, offline duration, battery at last sighting, candidate IP, last N transitions |
 |  | `get_sensors` | Touch, proximity, cliff/held flags, accel, gyro, wheel speeds |
 |  | `get_lifetime_stats` | Lifetime statistics jdoc |
 | Settings | `get_location` | Configured city resolved to latitude/longitude for weather (Open-Meteo geocoding) |
@@ -130,6 +131,25 @@ Local fallback (owner decision D1): robot low and off the charger for 2 minutes 
 10 min apart); if no agent was woken by that low episode it also ends agent-started behaviour and calls
 `DriveOnCharger` (max 3 tries, 5 min apart), never while picked up or at a cliff. The result is in the self-check.
 `VECTORMCP_LOW_FALLBACK=off` disables the whole fallback, `VECTORMCP_AUTODOCK=off` only the driving.
+
+### Presence log and offline alert
+
+Vector can drop off wifi for hours and not rejoin until rebooted. The pod cannot fix the robot's wifi client, but it
+makes the drop visible. Every 30 s it probes each paired robot with a bare TCP connect to the SDK port (a fresh
+`robot_state` frame from the event monitor counts as up too); it never opens gRPC control and never moves or speaks
+to the robot. A robot needs two failed probes in a row to count as down. Transitions (up, down, how long an outage
+lasted, battery at the last sighting) are logged to `<state>/presence.json`, capped to the last 200, next to
+`events.json`. `vector_presence {limit?, serial?}` returns the current state, last seen, offline duration, battery at
+last sighting, a candidate IP and the last N transitions. The self-check warns while a robot is down.
+
+Alerts ride the event subscriptions: `subscribe_events {events:["robot_offline","robot_online"]}`.
+`robot_offline` is raised once when a robot has been down longer than `offline_alert_min` (default 5 minutes,
+config key `offline_alert_min`, env `VECTORMCP_OFFLINE_ALERT_MIN`) and at most once per hour (`VECTORMCP_OFFLINE_REALERT_MIN`)
+while he stays down; the hourly gap also spans outages, so a flapping robot cannot spam. `robot_online` follows a
+recovery only when an offline alert was raised for that outage. Before alerting, the pod scans the /24 of `robot_ip`
+(private IPv4 only) for a host whose port 443 certificate names the robot's serial and puts it in the alert as
+`candidate_ip`; it never rewrites the config, the operator decides. Behind a VM or bridge the pod cannot see the LAN,
+so no candidate appears. `VECTORMCP_PRESENCE=off` disables the monitor.
 
 ### Battery block and low-battery guard
 
