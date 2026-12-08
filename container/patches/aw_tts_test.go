@@ -128,7 +128,7 @@ func TestOpenAISpeechFailureIsRedactedAndRecorded(t *testing.T) {
 	if strings.Contains(err.Error(), "secret-0001") || strings.Contains(err.Error(), "abcdef") {
 		t.Fatalf("key leaked into the error: %v", err)
 	}
-	awTTSDone(awTTSOpenAI, err)
+	awTTSDone(awTTSOpenAI, "Hello", err)
 	raw, rerr := os.ReadFile(os.Getenv("AW_TTS_STATUS_FILE"))
 	if rerr != nil {
 		t.Fatal(rerr)
@@ -258,8 +258,8 @@ func TestPlayPCMReportsRobotOutcome(t *testing.T) {
 		{"robot reports failure", &fakeStream{resp: []*vectorpb.ExternalAudioStreamResponse{playbackMsg(false)}}, "playback failure"},
 		{"chunk send fails", &fakeStream{sendAt: 2, sendErr: errors.New("rpc broken")}, "rpc broken"},
 		{"prepare send fails", &fakeStream{sendAt: 1, sendErr: errors.New("rpc broken")}, "prepare"},
-		{"stream ends with no verdict (already played)", &fakeStream{recvErr: io.EOF}, ""},
-		{"robot never answers (already played)", &fakeStream{recvWait: make(chan struct{})}, ""},
+		{"stream ends with no verdict", &fakeStream{recvErr: io.EOF}, "did not confirm"},
+		{"robot never answers", &fakeStream{recvWait: make(chan struct{})}, "did not confirm"},
 	}
 	for _, c := range cases {
 		err := awPlayPCM(c.st, chunks, 0, 50*time.Millisecond)
@@ -471,5 +471,28 @@ func TestPlayPCMSendsChunksUnchanged(t *testing.T) {
 	}
 	if len(st.sent) != 2 || samples(st.sent[0])[0] != 1000 || samples(st.sent[1])[0] != 5000 {
 		t.Errorf("awPlayPCM must not alter audio: %v", st.sent)
+	}
+}
+
+func TestUnconfirmedPlaybackSuppressesRobotButIsNotCountedAsSuccess(t *testing.T) {
+	t.Setenv("AW_TTS_SERVICE", "auto")
+	t.Setenv("AW_TTS_STATUS_FILE", t.TempDir()+"/s.json")
+	awTTSState = awTTSStatus{}
+	for _, text := range []string{"Hello there, my friend.", "Olá, tudo bem?"} {
+		if fb, ret := awTTSFallback(text, awErrUnconfirmed); fb || ret != nil {
+			t.Fatalf("%q: unconfirmed playback must suppress the robot voice, got fallback=%v ret=%v", text, fb, ret)
+		}
+	}
+	if fb, _ := awTTSFallback("Hello", nil); fb {
+		t.Fatal("confirmed playback must suppress the robot voice")
+	}
+	if fb, _ := awTTSFallback("Hello", errors.New("openai tts: status=500")); !fb {
+		t.Fatal("an OpenAI failure must fall back")
+	}
+	raw, _ := os.ReadFile(os.Getenv("AW_TTS_STATUS_FILE"))
+	var st awTTSStatus
+	json.Unmarshal(raw, &st)
+	if st.OpenAI != 1 || st.Unconfirmed != 2 || st.Fallbacks != 1 {
+		t.Fatalf("counters wrong: %+v", st)
 	}
 }
