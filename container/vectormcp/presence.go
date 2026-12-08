@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fforchino/vector-go-sdk/pkg/vectorpb"
 )
 
 // Presence log and offline alert (reconnect watchdog). Vector sometimes drops off wifi for hours and never
@@ -239,14 +241,17 @@ type presenceRT struct {
 	now   func() time.Time
 	every time.Duration
 	probe func(ctx context.Context, ip, port string) bool
-	scan  func(ctx context.Context, ip, port, serial string) string
-	mu    sync.Mutex
-	heard map[string]time.Time
+	// verify proves the thing answering on the port is THIS robot: on a bridged install with no robot_ip the
+	// recorded address can be the pod itself, which listens on 443 whether or not the robot is on.
+	verify func(ctx context.Context, serial string) bool
+	scan   func(ctx context.Context, ip, port, serial string) string
+	mu     sync.Mutex
+	heard  map[string]time.Time
 }
 
 func newPresenceRT(a *App) *presenceRT {
 	return &presenceRT{a: a, st: openPresenceStore(a.StateDir), now: time.Now, every: presenceEvery,
-		probe: tcpProbe, scan: scanForRobot, heard: map[string]time.Time{}}
+		probe: tcpProbe, verify: a.robotAnswers, scan: scanForRobot, heard: map[string]time.Time{}}
 }
 
 func (p *presenceRT) enabled() bool {
@@ -317,6 +322,11 @@ func (p *presenceRT) check(ctx context.Context, r Robot) {
 		pctx, cancel := context.WithTimeout(ctx, presenceDialTimeout+time.Second)
 		up = p.probe(pctx, r.IP, p.a.RobotPort)
 		cancel()
+		if up && p.verify != nil {
+			vctx, vcancel := context.WithTimeout(ctx, 10*time.Second)
+			up = p.verify(vctx, r.Esn)
+			vcancel()
+		}
 	}
 	var batt *PresenceBattery
 	if up {
@@ -334,6 +344,11 @@ func (p *presenceRT) check(ctx context.Context, r Robot) {
 		}
 	}
 	if up || !p.st.alertDue(r.Esn, now, offlineAfter(), realertEvery()) {
+		return
+	}
+	// With nobody subscribed there is nothing to queue: leave the alert window open so the first session that
+	// subscribes during this outage is told on the next probe, not up to an hour later.
+	if !p.a.events.st.wantsPresence(r.Esn, evRobotOffline) {
 		return
 	}
 	// About to alert: look for the robot at another address first, so the alert can name a candidate.
@@ -360,8 +375,10 @@ func (p *presenceRT) check(ctx context.Context, r Robot) {
 		detail["candidate_ip"] = cand
 	}
 	// Queue first, then record: a crash in between repeats the alert once instead of losing it.
-	if _, err := p.a.events.st.emitPresence(r.Esn, evRobotOffline, detail, now); err != nil {
-		log.Printf("presence: cannot queue %s: %v", evRobotOffline, err)
+	queued, err := p.a.events.st.emitPresence(r.Esn, evRobotOffline, detail, now)
+	if err != nil || len(queued) == 0 {
+		log.Printf("presence: %s not queued (%v); will retry on the next probe", evRobotOffline, err)
+		return // the alert window only advances once an alert is durably queued
 	}
 	p.st.markAlerted(r.Esn, now)
 }
@@ -387,6 +404,18 @@ func tcpProbe(ctx context.Context, ip, port string) bool {
 	}
 	c.Close()
 	return true
+}
+
+// robotAnswers makes one read-only, authenticated gRPC call (VersionState, the same call get_status uses) with
+// the paired robot's own token. wire-pod or any other listener on the port fails it.
+func (a *App) robotAnswers(ctx context.Context, serial string) bool {
+	c, err := a.dial(ctx, serial)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	_, err = c.VersionState(ctx, &vectorpb.VersionStateRequest{})
+	return err == nil
 }
 
 // scanForRobot looks through the /24 of the configured address for a host whose SDK-port certificate names

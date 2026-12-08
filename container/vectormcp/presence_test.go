@@ -34,6 +34,7 @@ func newPresenceHarness(t *testing.T) *presenceHarness {
 	h := &presenceHarness{t: t, e: e, p: e.app.presence, up: true, clk: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)}
 	h.p.now = func() time.Time { return h.clk }
 	h.p.probe = func(context.Context, string, string) bool { return h.up }
+	h.p.verify = func(context.Context, string) bool { return true }
 	h.p.scan = func(context.Context, string, string, string) string { h.scans++; return h.cand }
 	e.app.events.now = h.p.now
 	e.app.events.st.d.Subs = []*Subscription{{ID: "s1", Serial: "00e00000", GrantID: "g1", Enabled: true, CooldownS: 60,
@@ -406,5 +407,101 @@ func TestScanFindsTheHostWhoseCertNamesTheSerialAndOnlyThat(t *testing.T) {
 	}
 	if got := scanForRobot(context.Background(), "robot.local", port, "00e00000"); got != "" {
 		t.Fatalf("a hostname is not scanned, got %q", got)
+	}
+}
+
+func TestPresenceOpenPortThatIsNotTheRobotDoesNotCountAsUp(t *testing.T) {
+	h := newPresenceHarness(t)
+	h.step()
+	h.p.verify = func(context.Context, string) bool { return false } // port open (the pod itself), robot silent
+	h.stepFor(7 * time.Minute)
+	if h.states() != "up,down" || len(h.events(evRobotOffline)) != 1 {
+		t.Fatalf("%q offline=%d", h.states(), len(h.events(evRobotOffline)))
+	}
+}
+
+func TestRobotAnswersTellsTheRobotFromAnotherListener(t *testing.T) {
+	e := newEnv(t, true)
+	if !e.app.robotAnswers(context.Background(), "00e00000") {
+		t.Fatal("the fake robot must answer")
+	}
+	// a plain TLS listener on the port (the pod's own 443) answers TCP but is not the robot
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(lis.Addr().String())
+	lis.Close()
+	serveTLS(t, "127.0.0.1", port, "pod")
+	e.app.RobotPort = port
+	if !tcpProbe(context.Background(), "127.0.0.1", port) {
+		t.Fatal("test needs the port open")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if e.app.robotAnswers(ctx, "00e00000") {
+		t.Fatal("a listener that is not the robot must not read as up")
+	}
+}
+
+func TestPresenceOutageWithNobodySubscribedDoesNotConsumeTheAlertWindow(t *testing.T) {
+	h := newPresenceHarness(t)
+	subs := h.e.app.events.st.d.Subs
+	h.e.app.events.st.d.Subs = nil
+	h.step()
+	h.up = false
+	h.stepFor(8 * time.Minute) // past the threshold with no subscriber
+	if cur, _ := h.p.st.robot("00e00000"); cur.EpisodeAlerted || !cur.OfflineAlertedAt.IsZero() {
+		t.Fatal("nothing was queued, so the alert window must stay open")
+	}
+	h.e.app.events.st.d.Subs = subs // a session subscribes mid-outage
+	h.step()
+	if n := len(h.events(evRobotOffline)); n != 1 {
+		t.Fatalf("the late subscriber must be told on the next probe, got %d", n)
+	}
+}
+
+func TestPresenceFailedSaveQueuesNothingAndRetriesWithoutDuplicates(t *testing.T) {
+	h := newPresenceHarness(t)
+	st := h.e.app.events.st
+	good := st.path
+	h.step()
+	h.up = false
+	st.path = filepath.Dir(good) + "/missing/\x00bad" // every outbox save fails
+	h.stepFor(8 * time.Minute)
+	if cur, _ := h.p.st.robot("00e00000"); !cur.OfflineAlertedAt.IsZero() || len(st.d.Outbox) != 0 || st.d.Subs[0].Counter != 0 {
+		t.Fatalf("failed save must leave no trace: %+v outbox=%d counter=%d", cur, len(st.d.Outbox), st.d.Subs[0].Counter)
+	}
+	st.path = good
+	h.step()
+	h.step()
+	if n := len(h.events(evRobotOffline)); n != 1 {
+		t.Fatalf("want exactly one alert after the save recovers, got %d", n)
+	}
+}
+
+func TestPresenceOnlySubscriptionNeverStartsTheRobotStateMonitorOrFallback(t *testing.T) {
+	e := newEnv(t, true)
+	e.apEnv(t, newFakeAP(t))
+	rt := e.app.events
+	rt.st.d.Subs = []*Subscription{{ID: "s1", Serial: "00e00000", GrantID: "g1", Enabled: true, Events: []string{evRobotOffline, evRobotOnline}}}
+	if got := rt.st.activeSerials(); len(got) != 0 {
+		t.Fatalf("presence-only subscription must not need a monitor: %v", got)
+	}
+	if got := rt.st.activeFor("00e00000"); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+	rt.ensureMonitors(context.Background())
+	if m := rt.monitoring(); len(m) != 0 {
+		t.Fatalf("monitoring %v", m)
+	}
+	rt.st.d.Subs[0].Events = append(rt.st.d.Subs[0].Events, evPickedUp)
+	if got := rt.st.activeSerials(); len(got) != 1 {
+		t.Fatalf("a subscription with a stream event still needs the monitor: %v", got)
+	}
+	// and a presence-only subscription still receives presence events
+	rt.st.d.Subs[0].Events = []string{evRobotOffline}
+	if q, err := rt.st.emitPresence("00e00000", evRobotOffline, nil, time.Now()); err != nil || len(q) != 1 {
+		t.Fatalf("%v %v", q, err)
 	}
 }
