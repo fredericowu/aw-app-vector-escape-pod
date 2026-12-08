@@ -181,10 +181,12 @@ func motionGuarded(t Tool, args Args) bool {
 	return false
 }
 
-// forget drops the cached reading for a robot so the next read dials it (used right after docking).
-func (bc *batteryCache) forget(esn string) {
+// invalidate makes the cached reading stale so the next read dials the robot, keeping the off-dock clock.
+func (bc *batteryCache) invalidate(esn string) {
 	bc.mu.Lock()
-	delete(bc.last, esn)
+	if e := bc.last[esn]; e != nil {
+		e.at = time.Time{}
+	}
 	bc.mu.Unlock()
 }
 

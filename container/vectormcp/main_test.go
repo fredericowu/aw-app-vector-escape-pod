@@ -66,6 +66,7 @@ type fakeRobot struct {
 	dockErr       error
 	dockDelay     time.Duration
 	onDock        func()
+	failTurn      bool
 }
 
 func (f *fakeRobot) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }

@@ -39,6 +39,12 @@ func (f *fakeRobot) DriveStraight(_ context.Context, r *vectorpb.DriveStraightRe
 }
 func (f *fakeRobot) TurnInPlace(_ context.Context, r *vectorpb.TurnInPlaceRequest) (*vectorpb.TurnInPlaceResponse, error) {
 	f.rec("turn")
+	f.mu.Lock()
+	ft := f.failTurn
+	f.mu.Unlock()
+	if ft {
+		return &vectorpb.TurnInPlaceResponse{Result: &vectorpb.ActionResult{Code: vectorpb.ActionResult_ABORT}}, nil
+	}
 	res, err := f.actionFor("turn", r.IdTag)
 	if err != nil {
 		return nil, err

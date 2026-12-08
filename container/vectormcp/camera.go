@@ -37,7 +37,11 @@ const (
 func toolTimeout(t Tool, args Args) time.Duration {
 	switch t.Name {
 	case "go_to_charger":
-		return dockTimeout(args) + dockTimeoutMargin
+		d, err := dockTimeout(args)
+		if err != nil {
+			d = defaultDockTimeout // the handler rejects the bad value before any motion
+		}
+		return d + dockTimeoutMargin
 	case "do_behavior":
 		if b, ok := findBehavior(args.Str("name")); ok && b.Name == "go_to_charger" {
 			return defaultDockTimeout + dockTimeoutMargin
@@ -46,12 +50,12 @@ func toolTimeout(t Tool, args Args) time.Duration {
 	return defaultToolTimeout
 }
 
-func dockTimeout(args Args) time.Duration {
+func dockTimeout(args Args) (time.Duration, error) {
 	s, err := args.Range("timeout_s", defaultDockTimeout.Seconds(), 30, maxDockTimeout.Seconds())
 	if err != nil {
-		return defaultDockTimeout
+		return 0, err
 	}
-	return time.Duration(s * float64(time.Second))
+	return time.Duration(s * float64(time.Second)), nil
 }
 
 // captureFrame grabs one camera frame and saves it under the images dir as name. A save failure is not an error.
@@ -84,7 +88,7 @@ func cameraBurst(ctx context.Context, a *App, args Args) (*Result, error) {
 	hi := args.Bool("high_resolution")
 	frames := int(n)
 	return a.withConn(ctx, args, func(c *Conn) (*Result, error) {
-		stamp := time.Now().UTC().Format("20060102-150405")
+		stamp := time.Now().UTC().Format("20060102-150405") + "-" + randHex(3)
 		var images [][]byte
 		var meta []map[string]any
 		var stopped string
@@ -164,6 +168,7 @@ func stepAndLook(ctx context.Context, a *App, args Args) (*Result, error) {
 		defer c.stopMotors()
 		steps := []map[string]any{}
 		okAll := true
+		halted := false // a failed motion step cancels the motion that follows, but not the head angle and the photo
 		step := func(name string, res string, err error) {
 			m := map[string]any{"step": name}
 			switch {
@@ -173,6 +178,7 @@ func stepAndLook(ctx context.Context, a *App, args Args) (*Result, error) {
 				m["ok"], m["result"] = res == "ACTION_RESULT_SUCCESS" || strings.HasSuffix(res, "COMPLETE_STATE"), res
 			}
 			okAll = okAll && m["ok"] == true
+			halted = halted || m["ok"] != true
 			steps = append(steps, m)
 		}
 		var rs *vectorpb.RobotState
@@ -194,7 +200,7 @@ func stepAndLook(ctx context.Context, a *App, args Args) (*Result, error) {
 			}
 			step("leave_charger", res, err)
 		}
-		if s.turn != 0 && ctx.Err() == nil {
+		if s.turn != 0 && !halted && ctx.Err() == nil {
 			r, err := c.TurnInPlace(ctx, &vectorpb.TurnInPlaceRequest{IdTag: nextIdTag(), AngleRad: float32(s.turn * math.Pi / 180), SpeedRadPerSec: float32(90 * math.Pi / 180), AccelRadPerSec2: 10, TolRad: 0.05})
 			res := ""
 			if err == nil {
@@ -202,7 +208,7 @@ func stepAndLook(ctx context.Context, a *App, args Args) (*Result, error) {
 			}
 			step("turn", res, err)
 		}
-		if s.dist != 0 && ctx.Err() == nil {
+		if s.dist != 0 && !halted && ctx.Err() == nil {
 			r, err := c.DriveStraight(ctx, &vectorpb.DriveStraightRequest{IdTag: nextIdTag(), SpeedMmps: float32(s.speed), DistMm: float32(s.dist)})
 			res := ""
 			if err == nil {
@@ -258,17 +264,22 @@ func chargerInView(ctx context.Context, c *Conn) bool {
 }
 
 func goToCharger(ctx context.Context, a *App, args Args) (*Result, error) {
-	limit := dockTimeout(args)
+	limit, err := dockTimeout(args)
+	if err != nil {
+		return nil, err
+	}
 	return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
 		defer c.stopMotors()
-		if rs, err := robotState(ctx, c); err == nil {
-			b := statusBits(rs.Status)
-			if b["picked_up"] || b["being_held"] || b["cliff_detected"] {
-				return nil, fmt.Errorf("go_to_charger refused: Vector is picked up, held or at a cliff")
-			}
-			if b["on_charger"] {
-				return jsonResult(map[string]any{"ok": true, "already_on_charger": true}), nil
-			}
+		rs, err := robotState(ctx, c)
+		if err != nil {
+			return nil, fmt.Errorf("go_to_charger refused: cannot read the robot state, so cannot tell it is safe to drive: %v", err)
+		}
+		b := statusBits(rs.Status)
+		if b["picked_up"] || b["being_held"] || b["cliff_detected"] {
+			return nil, fmt.Errorf("go_to_charger refused: Vector is picked up, held or at a cliff")
+		}
+		if b["on_charger"] {
+			return jsonResult(map[string]any{"ok": true, "already_on_charger": true}), nil
 		}
 		if !args.Bool("force") && !chargerInView(ctx, c) {
 			return nil, fmt.Errorf("go_to_charger refused: the charger is not in Vector's view, and docking blind ran until the robot's own %d s deadline before. Turn him toward the charger (turn_in_place, or step_and_look to check) and retry, or pass force=true to try anyway", int(defaultToolTimeout.Seconds()))
@@ -285,7 +296,7 @@ func goToCharger(ctx context.Context, a *App, args Args) (*Result, error) {
 		out := map[string]any{"result": st.Result.String()}
 		docked := false
 		if r, err := a.pick(args.Str("serial")); err == nil {
-			a.battery.forget(r.Esn) // a cached off-dock reading would hide a successful dock
+			a.battery.invalidate(r.Esn) // a cached off-dock reading would hide a successful dock
 		}
 		if _, e, ok := a.reading(ctx, args, true); ok {
 			docked = e.onPlatform

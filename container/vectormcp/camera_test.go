@@ -264,13 +264,64 @@ func TestGoToChargerDeadlineIsReportedAndMotorsStopped(t *testing.T) {
 	}
 }
 
+func TestGoToChargerRefusesWhenStateUnreadable(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.mu.Lock()
+	e.robot.failState = 100
+	e.robot.chargerSeen = true
+	e.robot.mu.Unlock()
+	for _, force := range []bool{false, true} {
+		r := e.call(t, "go_to_charger", map[string]any{"force": force})
+		if !r.IsError || !strings.Contains(r.Content[0].Text, "cannot read the robot state") || e.robot.count("dock") != 0 {
+			t.Fatalf("force=%v: %+v %v", force, r, e.robot.calls)
+		}
+	}
+}
+
+func TestGoToChargerRejectsBadTimeoutBeforeMoving(t *testing.T) {
+	e := newEnv(t, true)
+	e.robot.mu.Lock()
+	e.robot.status = uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_MOVING)
+	e.robot.mu.Unlock()
+	for _, v := range []any{5.0, 5000.0, "soon"} {
+		r := e.call(t, "go_to_charger", map[string]any{"force": true, "timeout_s": v})
+		if !r.IsError || e.robot.count("dock") != 0 {
+			t.Fatalf("timeout_s=%v must be rejected without docking: %+v %v", v, r, e.robot.calls)
+		}
+	}
+}
+
+func TestStepAndLookStopsMotionAfterFailedStep(t *testing.T) {
+	e := newEnv(t, true)
+	e.setBattery(offDock(3.9), false)
+	e.robot.mu.Lock()
+	e.robot.status = uint32(vectorpb.RobotStatus_ROBOT_STATUS_IS_MOVING)
+	e.robot.failTurn = true
+	e.robot.mu.Unlock()
+	e.call(t, "step_and_look", map[string]any{"turn_degrees": 90, "distance_mm": 100, "settle_ms": 0})
+	if e.robot.count("turn") != 1 || e.robot.count("straight") != 0 {
+		t.Fatalf("no drive may follow a failed turn: %v", e.robot.calls)
+	}
+}
+
+func TestDockFailureKeepsOffDockClock(t *testing.T) {
+	bc := newBatteryCache()
+	old := time.Now().Add(-25 * time.Minute)
+	bc.last["x"] = &batteryEntry{at: time.Now(), ok: true, volts: 3.9, offSince: old}
+	bc.invalidate("x")
+	if !bc.last["x"].offSince.Equal(old) || time.Since(bc.last["x"].at) < time.Hour {
+		t.Fatalf("invalidate must keep offSince and force a re-read: %+v", bc.last["x"])
+	}
+	n, _ := bc.store("x", &vectorpb.BatteryStateResponse{BatteryVolts: 3.9}, nil)
+	if !n.offSince.Equal(old) {
+		t.Fatalf("a still-off-platform re-read keeps the clock: %+v", n)
+	}
+}
+
 func TestToolTimeouts(t *testing.T) {
 	a := NewApp()
 	if d := toolTimeout(a.tools["go_to_charger"], Args{}); d < 180*time.Second {
 		t.Fatalf("dock needs at least 180 s: %v", d)
-	}
-	if d := toolTimeout(a.tools["go_to_charger"], Args{"timeout_s": 5000.0}); d > maxDockTimeout+dockTimeoutMargin {
-		t.Fatalf("timeout is capped: %v", d)
 	}
 	if d := toolTimeout(a.tools["do_behavior"], Args{"name": "go_to_charger"}); d < 180*time.Second {
 		t.Fatalf("do_behavior go_to_charger needs the dock deadline: %v", d)
