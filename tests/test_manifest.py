@@ -246,3 +246,12 @@ def test_event_tools_ride_the_robot_belts_but_never_the_voice_profile_and_the_ke
     props = M["config_schema"]["properties"]
     assert props["events_api_key"]["x-secret"] is True and props["events_api_key"]["default"] == ""
     assert M["runtime"]["env"]["AW_EVENTS_API_KEY"] == "${config.events_api_key}"
+
+
+def test_camera_burst_and_step_and_look_ride_the_vector_and_remote_profiles_not_voice():
+    profs = M["contributes"]["mcp"]["profiles"]
+    for t in ("camera_burst", "step_and_look"):
+        assert t in M["contributes"]["mcp"]["provides"], t
+        assert t in profs["vector"]["tools_allow"], t
+        assert t in profs["vector-remote"]["tools_allow"], t
+        assert t not in profs["vector-voice"]["tools_allow"], t

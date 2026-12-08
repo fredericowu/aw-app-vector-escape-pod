@@ -473,17 +473,14 @@ func motionTools() []Tool {
 					return jsonResult(map[string]any{"ok": true, "result": actionResult(resp.Result)}), nil
 				})
 			}},
-		{"go_to_charger", "Drive back onto the charger (needs the charger in view; can take up to a minute). Example: {}.",
-			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
-				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
-					defer c.stopMotors()
-					st, err := c.DriveOnCharger(ctx, &vectorpb.DriveOnChargerRequest{})
-					if err != nil {
-						return nil, err
-					}
-					return jsonResult(map[string]any{"ok": true, "result": st.Result.String()}), nil
-				})
-			}},
+		{"go_to_charger", "Drive back onto the charger. First checks the charger is in view (refuses otherwise unless force=true), gives docking up to 180 s (timeout_s 30..240), stops the motors on any failure and confirms the robot ended on the charger platform. Returns at once if he is already on it. Example: {}.",
+			schema(true, nil, map[string]any{"timeout_s": num("Dock deadline in seconds, 30..240, default 180"), "force": boolean("Skip the charger-in-view check and try anyway")}),
+			goToCharger},
+		{"step_and_look", "Move a small step and/or turn, then take a photo (turn first, then drive). Refused when the battery is low and not charging, or when Vector is picked up/held/at a cliff. The head angle is re-sent before every look. Example: {\"turn_degrees\":30,\"distance_mm\":100}.",
+			schema(true, nil, map[string]any{"distance_mm": num("-300..300, default 0"), "turn_degrees": num("-180..180 (positive = left), default 0"), "speed_mmps": num("1..100, default 60"),
+				"head_angle_deg": num("-22..45, default 10"), "settle_ms": intg("Wait before the photo, 0..3000, default 500"),
+				"leave_charger": boolean("Drive off the charger first when he is on it"), "high_resolution": boolean("Request the full-size frame")}),
+			stepAndLook},
 		{"leave_charger", "Drive off the charger. Example: {}.",
 			schema(true, nil, nil), func(ctx context.Context, a *App, args Args) (*Result, error) {
 				return a.withControl(ctx, args, func(ctx context.Context, c *Conn) (*Result, error) {
