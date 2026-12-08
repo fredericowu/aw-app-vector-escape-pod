@@ -157,13 +157,15 @@ func (st *eventStore) sub(id string) *Subscription {
 	return nil
 }
 
-// activeSerials lists robots that need a monitor: at least one enabled, non-rejected subscription.
+// activeSerials lists robots that need a monitor: at least one enabled, non-rejected subscription with an event
+// that comes from the robot_state stream (a presence-only subscription must never open it, or the local
+// low-battery fallback could speak and drive for a subscriber who only asked about reachability).
 func (st *eventStore) activeSerials() []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	seen := map[string]bool{}
 	for _, s := range st.d.Subs {
-		if s.Enabled && s.Rejected == "" {
+		if s.Enabled && s.Rejected == "" && s.needsStream() {
 			seen[s.Serial] = true
 		}
 	}
@@ -181,7 +183,7 @@ func (st *eventStore) activeFor(serial string) []*Subscription {
 	defer st.mu.Unlock()
 	var out []*Subscription
 	for _, s := range st.d.Subs {
-		if s.Enabled && s.Rejected == "" && s.Serial == serial {
+		if s.Enabled && s.Rejected == "" && s.Serial == serial && s.needsStream() {
 			out = append(out, s)
 		}
 	}
@@ -362,4 +364,73 @@ func (st *eventStore) disable(id string) *Subscription {
 		}
 	}
 	return nil
+}
+
+// emitPresence queues one robot_offline / robot_online event for every active subscription of the robot that
+// asked for it, in one save (the id counters and the entries together, like step). Presence events are not
+// cooldown-gated: the presence monitor owns their rate limit.
+func (st *eventStore) emitPresence(serial, typ string, detail map[string]any, now time.Time) ([]*OutEntry, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var produced []*OutEntry
+	keep := len(st.d.Outbox)
+	var bumped []*Subscription
+	for _, s := range st.d.Subs {
+		if !s.Enabled || s.Rejected != "" || s.Serial != serial || !hasEvent(s.Events, typ) {
+			continue
+		}
+		s.Counter++
+		bumped = append(bumped, s)
+		p := map[string]any{"robot_serial": serial, "event": typ, "observed_at": now.UTC().Format(time.RFC3339), "subscription": s.Label}
+		for k, v := range detail {
+			p[k] = v
+		}
+		e := &OutEntry{EventID: fmt.Sprintf("%s-%d", s.ID, s.Counter), SubID: s.ID, GrantID: s.GrantID, Serial: serial,
+			Type: typ, CreatedAt: now, NextAt: now, Status: outPending, staged: true, Payload: p}
+		st.d.Outbox = append(st.d.Outbox, e)
+		produced = append(produced, e)
+	}
+	if len(produced) == 0 {
+		return nil, nil
+	}
+	if err := st.saveLocked(); err != nil {
+		// Nothing was persisted: undo, so a retry does not queue the same alert twice.
+		st.d.Outbox = st.d.Outbox[:keep]
+		for _, s := range bumped {
+			s.Counter--
+		}
+		return nil, err
+	}
+	return produced, nil
+}
+
+// wantsPresence reports whether any active subscription of the robot asked for this presence event.
+func (st *eventStore) wantsPresence(serial, typ string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, s := range st.d.Subs {
+		if s.Enabled && s.Rejected == "" && s.Serial == serial && hasEvent(s.Events, typ) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEvent(evs []string, t string) bool {
+	for _, e := range evs {
+		if e == t {
+			return true
+		}
+	}
+	return false
+}
+
+// needsStream reports whether the subscription has an event detected from the robot_state stream.
+func (s *Subscription) needsStream() bool {
+	for _, e := range s.Events {
+		if e != evRobotOffline && e != evRobotOnline {
+			return true
+		}
+	}
+	return false
 }

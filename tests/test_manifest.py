@@ -105,7 +105,7 @@ def test_mcp_server_is_contributed_and_every_tool_is_listed():
     assert mcp["type"] == "http" and mcp["url"] == "http://aw-app-vector-escape-pod:8765/mcp"
     assert "${" not in json.dumps(mcp)  # static, no credential
     provides = M["contributes"]["mcp"]["provides"]
-    src = "".join((ROOT / "container" / "vectormcp" / f).read_text() for f in ("tools_status.go", "tools_robot.go", "tools_admin.go", "tools_behaviors.go", "tools_events.go"))
+    src = "".join((ROOT / "container" / "vectormcp" / f).read_text() for f in ("tools_status.go", "tools_robot.go", "tools_admin.go", "tools_behaviors.go", "tools_events.go", "presence.go"))
     declared = set(re.findall(r'\{"([a-z_]+)", "', src)) | set(re.findall(r'(?:setOne|getTool)\("([a-z_]+)"', src))
     declared -= {"default_location", "face_id", "id", "left_mmps", "locale", "name", "number", "serial", "time_zone"}
     assert set(provides) == declared and len(provides) == len(set(provides)) >= 55
@@ -255,3 +255,16 @@ def test_camera_burst_and_step_and_look_ride_the_vector_and_remote_profiles_not_
         assert t in profs["vector"]["tools_allow"], t
         assert t in profs["vector-remote"]["tools_allow"], t
         assert t not in profs["vector-voice"]["tools_allow"], t
+
+
+def test_vector_presence_rides_the_robot_belts_and_the_threshold_is_configurable():
+    mcp = M["contributes"]["mcp"]
+    profs = mcp["profiles"]
+    assert "vector_presence" in mcp["provides"]
+    for p in ("vector", "vector-remote"):
+        assert "vector_presence" in profs[p]["tools_allow"], p
+    assert "vector_presence" not in profs["vector-voice"]["tools_allow"]
+    assert M["runtime"]["env"]["VECTORMCP_OFFLINE_ALERT_MIN"] == "${config.offline_alert_min}"
+    assert M["config_schema"]["properties"]["offline_alert_min"]["default"] == "5"
+    src = (ROOT / "container" / "vectormcp" / "presence.go").read_text()
+    assert '"vector_presence"' in src and "robot_offline" in src and "robot_online" in src

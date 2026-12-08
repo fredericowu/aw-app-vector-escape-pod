@@ -167,6 +167,9 @@ func (rt *eventsRT) runConn(ctx context.Context, serial string) error {
 				mu.Lock()
 				last, lastAt = rs, rt.now()
 				mu.Unlock()
+				if rt.a.presence != nil {
+					rt.a.presence.noteSeen(serial, lastAt)
+				}
 			}
 		}
 	}()

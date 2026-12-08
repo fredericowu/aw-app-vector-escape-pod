@@ -17,10 +17,10 @@ func callerRun(ctx context.Context) string {
 }
 
 func eventTools() []Tool {
-	evList := []string{evOnCharger, evOffCharger, evChargingStarted, evChargingDone, evPickedUp, evCliff, evLowBattery, evBatteryAbove, evBatteryBelow}
+	evList := []string{evOnCharger, evOffCharger, evChargingStarted, evChargingDone, evPickedUp, evCliff, evLowBattery, evBatteryAbove, evBatteryBelow, evRobotOffline, evRobotOnline}
 	return []Tool{
 		{"subscribe_events", "Subscribe THIS session to Vector events: when one happens the Agents Platform wakes this session with the event (edges only, 60 s default cooldown, 12 events/hour). Events: " + strings.Join(evList, ", ") +
-			". battery_above/battery_below need a threshold (volts or level). Low battery is also handled locally if no agent answers. Example: {\"events\":[\"low_battery\",\"picked_up\"],\"label\":\"watch\"}.",
+			". battery_above/battery_below need a threshold (volts or level). robot_offline fires once when the robot has been unreachable longer than the threshold (default 5 min; re-alert at most hourly), robot_online on recovery. Low battery is also handled locally if no agent answers. Example: {\"events\":[\"low_battery\",\"picked_up\"],\"label\":\"watch\"}.",
 			schema(true, []string{"events"}, map[string]any{
 				"events":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": evList}, "description": "Events to be woken for"},
 				"label":        str("Short label shown in the wake prompt, default 'vector'"),

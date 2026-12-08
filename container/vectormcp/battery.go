@@ -163,7 +163,7 @@ func (t Tool) hasSerial() bool {
 
 // batteryExempt tools already report the battery themselves, or must never wait on an extra robot dial.
 var batteryExempt = map[string]bool{"get_battery": true, "get_status": true, "stop": true, "stop_behavior": true,
-	"subscribe_events": true, "unsubscribe_events": true, "list_event_subscriptions": true}
+	"subscribe_events": true, "unsubscribe_events": true, "list_event_subscriptions": true, "vector_presence": true}
 
 // motionGuarded reports whether the call moves the robot's body: the tools below and every non-safe behavior
 // except docking. go_to_charger, stop, get_status and take_photo are never guarded.

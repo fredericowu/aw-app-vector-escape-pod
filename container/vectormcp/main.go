@@ -76,6 +76,7 @@ type App struct {
 	animMem    map[string][]string
 	battery    *batteryCache
 	events     *eventsRT
+	presence   *presenceRT
 }
 
 func NewApp() *App {
@@ -97,12 +98,13 @@ func NewApp() *App {
 		animMem:    map[string][]string{},
 		battery:    newBatteryCache(),
 	}
-	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools(), eventTools()} {
+	for _, g := range [][]Tool{statusTools(), settingsTools(), speechTools(), motionTools(), perceptionTools(), adminTools(), destructiveTools(), behaviorTools(), eventTools(), presenceTools()} {
 		for _, t := range g {
 			a.tools[t.Name] = t
 		}
 	}
 	a.events = newEventsRT(a)
+	a.presence = newPresenceRT(a)
 	return a
 }
 
@@ -262,6 +264,7 @@ func main() {
 	app := NewApp()
 	go app.warmAnimations(context.Background(), 2*time.Minute)
 	app.events.start(context.Background())
+	app.presence.start(context.Background())
 	srv := &http.Server{Addr: addr, Handler: app, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
