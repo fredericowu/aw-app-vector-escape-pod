@@ -1,3 +1,7 @@
+---
+name: aw-vector
+description: "Drive a paired Vector robot from an agent through the vector MCP tools (aw__vector__*): speech, motion, camera, settings, sensors and wire-pod admin, with the safety rules and what is deliberately not offered."
+---
 # aw-vector: drive a paired Vector robot
 
 Use the `vector` MCP tools (`aw__vector__<tool>` on the gateway) when asked to make Vector speak, move, look,
